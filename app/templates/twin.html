@@ -1,0 +1,188 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page-header">
+    <h1>Digital Twin</h1>
+    <p>A physics model of your plant, calibrated to your own recorded months. Move the sliders to see what a change would do to a typical year of your operation, then ask what to buy under a budget.</p>
+</div>
+
+<div class="data-card">
+    <form method="GET" action="/twin" class="calc-grid">
+        {% if choices %}<div class="form-group"><label for="f-est-id-1">Establishment</label>
+            <select name="est_id" onchange="this.form.submit()" id="f-est-id-1">{% for c in choices %}<option value="{{ c.est_id }}" {{ 'selected' if est and est.est_id == c.est_id }}>{{ c.est_name }}</option>{% endfor %}</select></div>{% endif %}
+        {% if not choices %}<p class="section-subtitle">{{ est.est_name if est else '' }}</p>{% endif %}
+    </form>
+</div>
+
+{% if problem or not base %}
+<div class="data-card"><div class="forecast-message">{{ problem or 'Choose an establishment with recorded months.' }}</div></div>
+{% else %}
+
+<div class="data-card">
+    <div class="card-header"><div><h2>{{ est.est_name }}: calibrated to {{ base.baseline_periods[0] }} &ndash; {{ base.baseline_periods[1] }}</h2></div></div>
+    <div class="forecast-grid">
+        <div><span>Recorded regulated emissions</span><strong>{{ "{:,.0f}".format(base.recorded_regulated_kg / 1000) }} t</strong></div>
+        <div><span>Twin reproduces month by month within</span><strong>{% if base.quality.calibrated %}&plusmn;{{ "%.1f"|format(base.quality.monthly_rms_error_pct) }}%{% else %}not calibrated{% endif %}</strong></div>
+        <div><span>Plant</span><strong>{{ base.plant.sector }}, {{ base.plant.fuel_type.replace('_', ' ') }}</strong></div>
+    </div>
+    {% if not base.quality.calibrated %}<div class="forecast-message">{{ base.quality.reason }}. Scenario results below are uncalibrated physics.</div>{% endif %}
+    <p class="section-subtitle">The twin's accuracy is the honest error bar on every number below. Percentages compare the twin with itself, so systematic calibration error cancels; they are then applied to your recorded emissions.</p>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>What if...</h2><p>Changes apply to every month of your baseline year, keeping your real production pattern and seasons.</p></div></div>
+    <div class="xai-grid" id="sliders"></div>
+    <div class="calc-grid">
+        <div class="form-group"><label for="fuel_type">Fuel</label><select id="fuel_type"><option value="">no change</option>{% for f in fuels %}<option value="{{ f }}">{{ f.replace('_', ' ') }}</option>{% endfor %}</select></div>
+        <div class="form-group"><label for="grid_factor">Grid factor kg/kWh (blank = no change)</label><input id="grid_factor" type="number" step="0.01" min="0" max="2"></div>
+        <div class="form-group"><button type="button" id="pin" class="secondary-button">Pin this scenario to compare</button></div>
+        <div class="form-group"><button type="button" id="reset" class="secondary-button">Reset</button></div>
+    </div>
+    <div id="scenarioError" class="forecast-message" hidden></div>
+    <div class="table-container"><table class="xai-table" id="results"></table></div>
+    <div class="chart-container"><canvas id="monthly"></canvas></div>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>What should we buy?</h2>
+        <p>Pick the best set of interventions for a yearly budget. Five methods answer the same question so you can see which to trust.</p></div></div>
+    <div class="calc-grid">
+        <div class="form-group"><label for="budget">Yearly budget (INR million)</label><input id="budget" type="number" min="0" step="0.5" value="15"></div>
+        <div class="form-group"><label for="years">Planning years</label><input id="years" type="number" min="1" max="15" value="5"></div>
+        <div class="form-group"><label for="method">Method shown</label><select id="method"><option value="enumerate">Exact enumeration</option><option value="milp">MILP</option><option value="genetic">Genetic algorithm</option><option value="pso">Particle swarm</option></select></div>
+        <div class="form-group"><button type="button" id="run" class="primary-button">Optimise</button></div>
+    </div>
+    <details><summary>Cost assumptions (illustrative, not market data) &mdash; multiply any group's cost</summary>
+        <div class="calc-grid">{% for k, label in groups.items() %}<div class="form-group"><label for="f-input-2">{{ label }} &times;</label><input class="mult" data-group="{{ k }}" type="number" min="0.1" max="10" step="0.1" value="1" id="f-input-2"></div>{% endfor %}</div>
+    </details>
+    <div id="optError" class="forecast-message" hidden></div>
+    <div id="optOut" hidden>
+        <h3>Chosen plan</h3><div class="table-container"><table class="xai-table" id="planTable"></table></div>
+        <h3>The methods against the truth</h3><div class="table-container"><table class="xai-table" id="methodTable"></table></div>
+        <p class="section-subtitle" id="methodNote"></p>
+        <h3>Emissions vs cost: the Pareto front</h3><div class="chart-container"><canvas id="pareto"></canvas></div>
+        <h3>Roadmap</h3><div class="table-container"><table class="xai-table" id="roadTable"></table></div>
+        <p class="section-subtitle" id="roadNote"></p>
+        <p class="section-subtitle" id="assume"></p>
+    </div>
+</div>
+
+<script src="/static/vendor/chart.umd.js"></script>
+<script>
+const EST = {{ est.est_id }};
+const LEVERS = {{ levers|tojson }};
+const SLIDERS = ['renewable_share_add','eff_elec','eff_fuel','process_opt','automation_add','mgmt_add','production_change_pct','hours_change_pct','temp_offset_c'];
+const CSRF = document.querySelector('meta[name=csrf-token]').content;
+const $ = id => document.getElementById(id);
+let pinned = [], monthly = null, paretoChart = null, timer = null;
+
+function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
+const fmtT = kg => (kg / 1000).toLocaleString(undefined, {maximumFractionDigits: 0});
+const money = inr => (inr / 1e6).toLocaleString(undefined, {maximumFractionDigits: 2}) + ' M';
+const pct = v => (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
+
+async function post(url, body) {
+  const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': CSRF}, body: JSON.stringify(body)});
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || 'request failed');
+  return data;
+}
+
+SLIDERS.forEach(name => {
+  const [lo, hi, unit, label] = LEVERS[name];
+  const wrap = el('div'), lab = el('label', label + ' '), val = el('strong', '0');
+  lab.appendChild(val);
+  const inp = document.createElement('input');
+  Object.assign(inp, {type: 'range', id: name, min: lo, max: hi, step: (hi - lo) / 100, value: 0});
+  if (lo < 0) inp.value = 0;
+  inp.addEventListener('input', () => { val.textContent = (+inp.value).toFixed(2) + ' ' + unit; schedule(); });
+  wrap.append(lab, inp);
+  $('sliders').appendChild(wrap);
+});
+$('fuel_type').addEventListener('change', schedule);
+$('grid_factor').addEventListener('input', schedule);
+
+function current(label) {
+  const s = {label: label || 'Current'};
+  SLIDERS.forEach(n => { const v = +$(n).value; if (v !== 0) s[n] = v; });
+  if ($('fuel_type').value) s.fuel_type = $('fuel_type').value;
+  if ($('grid_factor').value !== '') s.grid_factor = +$('grid_factor').value;
+  return s;
+}
+function schedule() { clearTimeout(timer); timer = setTimeout(run, 250); }
+
+async function run() {
+  const err = $('scenarioError'); err.hidden = true;
+  try {
+    const res = await post('/api/v1/twin/scenarios', {est_id: EST, scenarios: [current('Current'), ...pinned]});
+    render(res);
+  } catch (e) { err.textContent = e.message; err.hidden = false; }
+}
+
+function render(res) {
+  const t = $('results'); t.replaceChildren();
+  const head = el('tr'); ['Scenario', 'Regulated t CO2e', 'Change', 'Total t (incl. scope 3)', 'kg per tonne', 'Projected on your recorded year (t)'].forEach(h => head.appendChild(el('th', h)));
+  t.appendChild(head);
+  const b = res.baseline.totals;
+  const row = (label, tot, delta, proj) => { const r = el('tr'); [label, fmtT(tot.regulated), delta === null ? '-' : pct(delta), fmtT(tot.total), tot.intensity_kg_per_t ? tot.intensity_kg_per_t.toFixed(0) : '-', proj ? fmtT(proj) : '-'].forEach(v => r.appendChild(el('td', v))); return r; };
+  t.appendChild(row('Baseline (twin)', b, null, res.recorded_regulated_kg));
+  res.scenarios.forEach((s, i) => t.appendChild(row(i === 0 ? 'Current sliders' : s.label, s.totals, s.delta_regulated_pct, s.projected_actual_regulated_kg)));
+  const cur = res.scenarios[0], labels = res.baseline.monthly.map(m => m.period);
+  const ds = [{label: 'Baseline', data: res.baseline.monthly.map(m => m.regulated / 1000), borderColor: '#7f8c8d', pointRadius: 1, tension: .2},
+              {label: 'Current sliders', data: cur.monthly.map(m => m.regulated / 1000), borderColor: '#2c7a4b', pointRadius: 1, tension: .2}];
+  pinned.forEach((p, i) => ds.push({label: p.label, data: res.scenarios[i + 1].monthly.map(m => m.regulated / 1000), borderDash: [5, 4], pointRadius: 0, tension: .2}));
+  if (monthly) monthly.destroy();
+  monthly = new Chart($('monthly'), {type: 'line', data: {labels, datasets: ds}, options: {responsive: true, maintainAspectRatio: false, interaction: {mode: 'index', intersect: false}}});
+}
+
+$('pin').addEventListener('click', () => { if (pinned.length < 3) { pinned.push(current('Pinned ' + (pinned.length + 1))); run(); } });
+$('reset').addEventListener('click', () => { SLIDERS.forEach(n => { $(n).value = 0; $(n).dispatchEvent(new Event('input')); }); $('fuel_type').value = ''; $('grid_factor').value = ''; pinned = []; run(); });
+
+$('run').addEventListener('click', async () => {
+  const err = $('optError'); err.hidden = true; $('optOut').hidden = true; $('run').disabled = true;
+  const mult = {}; document.querySelectorAll('.mult').forEach(i => { if (+i.value !== 1) mult[i.dataset.group] = +i.value; });
+  try {
+    const r = await post('/api/v1/optimize', {est_id: EST, budget_inr: +$('budget').value * 1e6, years: +$('years').value, method: $('method').value, cost_multipliers: mult});
+    showPlan(r);
+  } catch (e) { err.textContent = e.message; err.hidden = false; }
+  $('run').disabled = false;
+});
+
+function table(id, headers, rows) {
+  const t = $(id); t.replaceChildren();
+  const h = el('tr'); headers.forEach(x => h.appendChild(el('th', x))); t.appendChild(h);
+  rows.forEach(r => { const tr = el('tr'); r.forEach(v => tr.appendChild(el('td', v))); t.appendChild(tr); });
+}
+
+function showPlan(r) {
+  $('optOut').hidden = false;
+  const c = r.chosen;
+  table('planTable', ['Intervention', 'Capex (INR M)', 'Running cost / yr (INR M)', 'Annualised spend (INR M)', 'Energy-bill saving / yr (INR M)'],
+    c.options.length ? c.options.map(o => [o.label, money(o.capex_inr), money(o.opex_inr), money(o.annualised_inr), money(o.bill_savings_inr)]) : [['No affordable intervention helps', '-', '-', '-', '-']]);
+  const plan = $('planTable'); const sum = el('tr');
+  [c.method + ': ' + c.saving_pct.toFixed(1) + '% lower, ' + fmtT(c.saving_kg) + ' t / yr', '', '', money(c.cost_inr), money(c.bill_savings_inr)].forEach(v => sum.appendChild(el('td', v, 'xai-unexplained')));
+  plan.appendChild(sum);
+  const ms = Object.values(r.methods);
+  table('methodTable', ['Method', 'Reduction', 'Cost / yr (INR M)', 'Worse than exact by'],
+    ms.map(m => [m.method, m.saving_pct.toFixed(2) + '%', money(m.cost_inr), m.excess_vs_exact_pct === undefined ? 'n/a' : m.excess_vs_exact_pct.toFixed(2) + '%']));
+  const milp = r.methods.milp;
+  const gapNote = milp.interaction_gap_kg >= 500
+    ? 'The MILP assumes savings add up; here it overstates the saving by ' + fmtT(milp.interaction_gap_kg) + ' t / yr because the chosen measures overlap, so it is re-scored on the real twin above. '
+    : 'The MILP assumes savings add up; the plan it chose has no meaningful overlap, so its estimate happens to be exact here. ';
+  $('methodNote').textContent = gapNote + 'Exact enumeration tries all ' + r.space_size.toLocaleString() + ' plans. The heuristics (genetic, swarm) can miss the optimum and cannot tell you when they have.';
+  const pts = a => a.map(p => ({x: p.cost_inr / 1e6, y: p.emissions_kg / 1000}));
+  const sets = [{label: 'NSGA-II front', data: pts(r.pareto.nsga2), backgroundColor: '#2c5d7a'}];
+  if (r.pareto.exact) sets.unshift({label: 'Exact Pareto front', data: pts(r.pareto.exact), backgroundColor: '#c0392b', pointRadius: 5});
+  if (paretoChart) paretoChart.destroy();
+  paretoChart = new Chart($('pareto'), {type: 'scatter', data: {datasets: sets}, options: {responsive: true, maintainAspectRatio: false,
+    scales: {x: {title: {display: true, text: 'Annualised cost (INR M)'}}, y: {title: {display: true, text: 'Regulated emissions (t / yr)'}}}}});
+  const rm = r.roadmap;
+  table('roadTable', ['Year', 'Install', 'Cash spent / budget (INR M)', 'Emissions saving (real twin)'],
+    rm.path.map(y => [y.year, rm.schedule.filter(s => s.year === y.year).map(s => s.label).join('; ') || '-', money(y.cash_spent_inr) + ' / ' + money(y.budget_inr), y.saving_pct.toFixed(1) + '%']));
+  $('roadNote').textContent = 'Cumulative saving over ' + rm.years + ' years: ' + fmtT(rm.cumulative_saving_kg_true) + ' t (the schedule model predicted ' + fmtT(rm.cumulative_saving_kg_additive) + ' t before accounting for overlaps). Note the two budgets differ on purpose: the plan above limits ANNUALISED spend (capital spread over each item\'s lifetime), while this roadmap limits CASH paid each year (capital is paid up front), so a large capital item can fit the first and not the second.';
+  $('assume').textContent = r.assumptions.note + ' ' + r.assumptions.biogenic_note;
+}
+run();
+</script>
+{% endif %}
+{% endblock %}

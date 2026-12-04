@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page-header">
+    <h1>Neural Forecasting Lab</h1>
+    <p>Can an LSTM, a GRU or a Temporal-Fusion-style network forecast a plant's next-month emissions better than a plain linear model? A deep model earns a place only if it wins a <em>chronological</em> backtest: trained on the past, scored on months it never saw.</p>
+</div>
+
+<div class="explainer"><p><b>What this page is for.</b> It trains small neural networks on past monthly emissions and compares them with a simple linear model on months the networks never saw. A neural model is recommended only if it wins that test; otherwise the page says the simple model is better.</p>
+    <p>Runs take a few minutes and use the plants' operating records, so a database without them has nothing to train on. Forecasts are estimates, not commitments.</p></div>
+
+<div class="data-card">
+    {% if job.state == 'running' %}
+    <div class="forecast-message" id="jobmsg">Running the {{ job.preset }} lab: {{ job.message }}. This page refreshes itself when it finishes.</div>
+    {% elif job.state == 'error' %}
+    <div class="forecast-message">The last run failed: {{ job.error }}</div>
+    {% endif %}
+    {% if has_ops %}
+    <form method="POST" action="/neural/run" class="calc-grid">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-group"><label for="f-preset-1">Run</label>
+            <select name="preset" id="f-preset-1">{% for p in presets %}<option value="{{ p }}" {{ 'selected' if p == 'quick' }}>{{ p }}{{ ' (seconds)' if p == 'quick' else ' (a few minutes, 2 seeds, scaling study)' }}</option>{% endfor %}</select></div>
+        <div class="form-group"><label>&nbsp;</label><button type="submit" {{ 'disabled' if job.state == 'running' }}>Train and backtest</button></div>
+    </form>
+    {% else %}
+    <div class="forecast-message">No plant operating records yet. Build a lab with <code>python data/simulate_ops.py</code> first.</div>
+    {% endif %}
+</div>
+
+{% if r %}
+{% if stale %}<div class="data-card"><div class="forecast-message">The data has changed since this run. The numbers below describe the old data; run again.</div></div>{% endif %}
+{% set P = r.pooled %}
+{% set nn = [] %}{% for k in r.config.kinds %}{% if nn.append((k, P[k].mae)) %}{% endif %}{% endfor %}
+{% set top = (nn | sort(attribute=1))[0] %}
+<div class="data-card xai-headline {{ 'xai-below' if top[1] < P.ridge.mae else 'xai-normal' }}">
+    <div class="xai-big">
+    {% if top[1] < P.ridge.mae %}The best neural model ({{ top[0] }}) beat the linear baseline: error {{ "%.4f"|format(top[1]) }} vs {{ "%.4f"|format(P.ridge.mae) }}.
+    {% else %}The linear baseline won: error {{ "%.4f"|format(P.ridge.mae) }} vs {{ "%.4f"|format(top[1]) }} for the best neural model ({{ top[0] }}).{% endif %}</div>
+    <p class="section-subtitle">{{ r.plants }} plants, {{ r.windows }} windows of {{ r.window_months }} months, {{ r.config.n_folds }} rolling backtest folds of {{ r.config.test_len }} months each, {{ r.config.n_seeds }} seed(s) per neural model. Error = mean absolute error of the predicted change in log emissions (0.05 is about 5%). Synthetic data: this shows how the lab behaves when the truth is largely log-linear, not what neural nets do on real plants.</p>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>1. Scoreboard (all test months pooled)</h2></div></div>
+    <table class="data-table"><thead><tr><th>Model</th><th>MAE</th><th>RMSE</th><th>Typical error</th><th>Skill vs persistence</th><th>vs linear (DM t)</th><th>Interval coverage</th></tr></thead><tbody>
+    {% for n, m in P.items() %}<tr><td><strong>{{ n }}</strong></td><td>{{ "%.4f"|format(m.mae) }}</td><td>{{ "%.4f"|format(m.rmse) }}</td><td>{{ "%.1f"|format(m.mean_pct_error) }}%</td>
+        <td>{{ "%+.2f"|format(m.skill_vs_persistence) }}</td>
+        <td>{% if n in r.dm_vs_ridge and r.dm_vs_ridge[n].t is not none %}{{ "%+.1f"|format(r.dm_vs_ridge[n].t) }}{% else %}&ndash;{% endif %}</td>
+        <td>{% if m.coverage is defined and m.coverage is not none %}{{ "%.0f"|format(100 * m.coverage) }}% (nominal 80%){% else %}&ndash;{% endif %}</td></tr>{% endfor %}
+    </tbody></table>
+    <p class="section-subtitle">Persistence = no change; seasonal naive = repeat last year's movement; linear = ridge regression on the same window. DM t compares each model's monthly error with the linear model's: negative means the linear model is better, and beyond about &plusmn;2 the gap is unlikely to be luck (only {{ r.months | length }} test months, so treat it as indicative).</p>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>2. Error month by month</h2></div></div>
+    <canvas id="monthly" height="100"></canvas>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>3. How training went (last fold)</h2></div></div>
+    <canvas id="curves" height="100"></canvas>
+    <p class="section-subtitle">Training loss keeps falling; validation loss (a later block of months) is what picks the stopping point and the weights that are kept.</p>
+</div>
+
+{% if r.interpretability and r.interpretability.variable_selection %}
+<div class="data-card">
+    <div class="card-header"><div><h2>4. What the TFT-lite listened to</h2></div></div>
+    <div class="calc-grid"><div><canvas id="varsel" height="140"></canvas></div><div><canvas id="attn" height="140"></canvas></div></div>
+    <p class="section-subtitle">Left: how much weight the variable-selection layer gave each input. Right: how much attention the last month paid to each earlier month (1 = oldest of the window, {{ r.window_months }} = the latest). Attention is a window into the model, not a causal explanation.</p>
+</div>
+{% endif %}
+
+{% if r.scaling %}
+<div class="data-card">
+    <div class="card-header"><div><h2>5. Does more data close the gap?</h2></div></div>
+    <canvas id="scaling" height="100"></canvas>
+    <p class="section-subtitle">Same final backtest fold with a growing number of plants. If the neural curve approaches or crosses the linear one, the gap is a data problem; if it does not, the structure is simply close to linear.</p>
+</div>
+{% endif %}
+
+<div class="data-card">
+    <div class="card-header"><div><h2>What this is and is not</h2></div></div>
+    <ul>
+    <li>The networks and their gradients are written from scratch on NumPy (every operation is verified against finite differences). That makes them slow and small. They are the same <em>mathematics</em> as a deep-learning framework, not the same engineering.</li>
+    <li>TFT-lite keeps the ideas of the Temporal Fusion Transformer (variable selection, gated residual blocks, attention, quantile outputs) but is not the published architecture.</li>
+    <li>Inputs describe the past plus what a planner knows in advance (calendar, planned utilisation, plant traits). Actual next-month production and weather are deliberately excluded.</li>
+    <li>Folds roll forward in time; scalers, the ridge penalty and early stopping never see the test months.</li>
+    </ul>
+</div>
+
+<script src="/static/vendor/chart.umd.js"></script>
+<script>
+(function () {
+    var R = {{ r | tojson }};
+    var col = {persistence: '#95a5a6', seasonal_naive: '#bdc3c7', ridge: '#2c3e50', lstm: '#c0392b', gru: '#e67e22', tft: '#2c7a4b'};
+    var months = R.months;
+    new Chart(document.getElementById('monthly'), {type: 'line', data: {labels: months, datasets: Object.keys(R.monthly_mae).map(function (k) {
+        return {label: k, data: R.monthly_mae[k], borderColor: col[k], backgroundColor: col[k], pointRadius: 1.5, borderWidth: k === 'ridge' ? 3 : 1.5, tension: 0.1};})},
+        options: {scales: {x: {title: {display: true, text: 'target month index'}}, y: {title: {display: true, text: 'MAE of change in log emissions'}}}}});
+    var last = R.folds[R.folds.length - 1].histories, sets = [];
+    Object.keys(last).forEach(function (k) {
+        sets.push({label: k + ' train', data: last[k][0].train_curve, borderColor: col[k], borderDash: [4, 3], pointRadius: 0});
+        sets.push({label: k + ' validation', data: last[k][0].val_curve, borderColor: col[k], pointRadius: 0});
+    });
+    var n = Math.max.apply(null, sets.map(function (s) { return s.data.length; }));
+    new Chart(document.getElementById('curves'), {type: 'line', data: {labels: Array.from({length: n}, function (_, i) { return i + 1; }), datasets: sets},
+        options: {scales: {x: {title: {display: true, text: 'epoch'}}, y: {title: {display: true, text: 'loss (standardised)'}}}}});
+    if (R.interpretability && R.interpretability.variable_selection) {
+        var vs = R.interpretability.variable_selection;
+        new Chart(document.getElementById('varsel'), {type: 'bar', data: {labels: Object.keys(vs), datasets: [{label: 'selection weight', data: Object.values(vs), backgroundColor: '#2c7a4b'}]}, options: {indexAxis: 'y', plugins: {legend: {display: false}}}});
+        var at = R.interpretability.attention_by_lag;
+        new Chart(document.getElementById('attn'), {type: 'bar', data: {labels: at.map(function (_, i) { return i + 1; }), datasets: [{label: 'attention', data: at, backgroundColor: '#2c3e50'}]}, options: {plugins: {legend: {display: false}}, scales: {x: {title: {display: true, text: 'month in window'}}}}});
+    }
+    if (R.scaling) {
+        new Chart(document.getElementById('scaling'), {type: 'line', data: {labels: R.scaling.map(function (s) { return s.plants + ' plants'; }), datasets: [
+            {label: 'linear (ridge)', data: R.scaling.map(function (s) { return s.ridge_mae; }), borderColor: col.ridge},
+            {label: 'GRU', data: R.scaling.map(function (s) { return s.neural_mae; }), borderColor: col.gru}]},
+            options: {scales: {y: {title: {display: true, text: 'MAE'}}}}});
+    }
+})();
+</script>
+{% endif %}
+{% if job.state == 'running' %}<script>
+(function poll() { setTimeout(function () { fetch('/api/v1/neural', {credentials: 'same-origin'}).then(function (r) { return r.json(); }).then(function (j) {
+    if (j.job.state !== 'running') { location.reload(); } else { var m = document.getElementById('jobmsg'); if (m) { m.textContent = 'Running: ' + j.job.message; } poll(); } }); }, 3000); })();
+</script>{% endif %}
+{% endblock %}

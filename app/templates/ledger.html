@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page-header">
+    <h1>Trade Ledger</h1>
+    <p>Every trade is a block that includes the hash of the block before it. Changing or deleting history breaks the chain.</p>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>Chain status</h2></div></div>
+
+    {% if status.ok %}
+    <div class="flash flash-success" style="margin:0 0 14px">&#10003; Verified: {{ status.blocks }} block(s), every hash and every trade record matches.</div>
+    {% else %}
+    <div class="form-error">&#10007; Verification FAILED. The ledger or the transaction table has been altered or is inconsistent.
+        <ul>{% for p in status.problems %}<li>{{ p }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+
+    <p class="section-subtitle"><strong>Head hash:</strong> <code>{{ status.head }}</code></p>
+    <p class="section-subtitle">Copy this value somewhere outside the database (an email, a git commit). Anyone with write access to the database could rebuild the whole chain,
+        but they cannot make it reproduce a head hash you saved earlier. Trades marked <em>backfill</em> pre-date the ledger and can only be proven unaltered from the moment it was created.</p>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>Latest blocks</h2></div></div>
+    {% if blocks %}
+    <div class="table-container">
+        <table>
+            <thead><tr><th>#</th><th>Trade</th><th>Seller &rarr; Buyer</th><th>Credits</th><th>Price</th><th>Recorded (UTC)</th><th>Hash</th><th>Prev</th></tr></thead>
+            <tbody>
+            {% for b in blocks %}
+            <tr>
+                <td>{{ b.block_id }}</td>
+                <td>{{ b.transaction_id }}{% if b.source == 'backfill' %} <small>(backfill)</small>{% endif %}</td>
+                <td>{{ b.seller }} &rarr; {{ b.buyer }}</td>
+                <td>{{ "%.2f"|format(b.credits) }}</td>
+                <td>&#8377;{{ "%.2f"|format(b.price) }}</td>
+                <td>{{ b.recorded_at }}</td>
+                <td><code title="{{ b.hash }}">{{ b.hash[:10] }}&hellip;</code></td>
+                <td><code title="{{ b.prev_hash }}">{{ b.prev_hash[:10] }}&hellip;</code></td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="section-subtitle">No trades have been recorded yet.</p>
+    {% endif %}
+</div>
+
+{% endblock %}

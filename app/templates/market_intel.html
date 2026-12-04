@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page-header">
+    <h1>Market Intelligence</h1>
+    <p>Models fitted to this platform's own completed trades. Each is tested out of sample before it is allowed to say anything; where a model does not beat a naive baseline, this page says so instead of showing a confident number.</p>
+</div>
+
+{% if not o.available %}
+<div class="data-card"><div class="forecast-message">{{ o.message }} To see these models, load a database with a longer trading history: <code>python3 data/simulate_all.py --out cc_full.db --plants 120 --days 720 --force --admin-password &quot;choose-a-password&quot;</code>, then start the app with <code>CARBONX_DB=cc_full.db</code>.</div></div>
+{% else %}
+{% set F = o.forecast %}
+<div class="data-card xai-headline {{ 'xai-normal' if F.method == 'ridge' else 'xai-below' }}">
+    <div class="xai-big">Price {{ "%.2f"|format(F.current_price) }} &rarr; next-day expected {{ "%.2f"|format(F.expected_price) }}
+        (80% range {{ "%.2f"|format(F.interval_low) }} to {{ "%.2f"|format(F.interval_high) }})</div>
+    <p class="section-subtitle">
+        {% if F.method == 'ridge' %}The model beat a random walk in {{ F.backtest.n }} walk-forward days (error skill {{ "%+.1f"|format(100 * F.backtest.skill) }}%, direction right {{ "%.0f"|format(100 * F.backtest.directional_accuracy) }}% of days).
+        {% else %}{{ F.message }}{% endif %}
+        Daily volatility {{ "%.1f"|format(100 * F.daily_vol) }}%. {{ o.n_trades }} trades over {{ o.days }} days, to {{ o.last_date }}.</p>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>1. Price history</h2></div></div>
+    <canvas id="px" height="90"></canvas>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>2. Should I buy now, in instalments, or wait?</h2></div></div>
+    <form method="GET" class="calc-grid">
+        <div class="form-group"><label for="f-side-1">Side</label><select name="side" id="f-side-1"><option value="buy" {{ 'selected' if q.side == 'buy' }}>Buy</option><option value="sell" {{ 'selected' if q.side == 'sell' }}>Sell</option></select></div>
+        <div class="form-group"><label for="f-quantity-2">Credits</label><input type="number" name="quantity" value="{{ q.quantity }}" min="1" step="1" id="f-quantity-2"></div>
+        <div class="form-group"><label for="f-days-3">Days to deadline</label><input type="number" name="days" value="{{ q.days }}" min="1" max="365" id="f-days-3"></div>
+        <div class="form-group"><label for="f-risk-4">Risk aversion (0 = only the average counts)</label><input type="number" name="risk" value="{{ q.risk }}" min="0" max="2" step="0.05" id="f-risk-4"></div>
+        <div class="form-group"><label>&nbsp;</label><button type="submit">Recommend</button></div>
+    </form>
+    {% set R = o.recommendation %}
+    {% if R.available %}
+    <div class="xai-big">Recommended: {{ R.action | replace('_', ' ') }}</div>
+    <table class="data-table"><thead><tr><th>Policy</th><th>Expected cost per credit</th><th>Bad-case (worst 5%) cost per credit</th></tr></thead><tbody>
+    {% for k, v in R.table.items() %}<tr><td>{{ k | replace('_', ' ') }}</td><td>{{ "%.2f"|format(v.expected / R.quantity) }}</td><td>{{ "%.2f"|format(v.cvar95 / R.quantity) }}</td></tr>{% endfor %}
+    </tbody></table>
+    <p class="section-subtitle">{{ R.caveat }} The advice is not applied to anything: it is a calculation, not an order.</p>
+    {% else %}<div class="forecast-message">{{ R.message }}</div>{% endif %}
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>3. Volatility and demand</h2></div></div>
+    <p>Volatility regime now: <strong>{{ 'turbulent' if o.regimes.current else 'calm' }}</strong> (daily volatility {{ "%.1f"|format(100 * o.regimes.daily_vol) }}%; turbulent {{ "%.0f"|format(100 * o.regimes.share_high) }}% of the time).
+        The regime label is a rough guide: on simulated data with a known answer it is not reliably better than guessing &ndash; see the <a href="/market-intel/lab">lab</a>.</p>
+    {% if o.demand.available %}
+    <p>Observed price elasticity of demand (OLS): <strong>{{ "%.2f"|format(o.demand.elasticity) }}</strong> &plusmn; {{ "%.2f"|format(o.demand.se) }}.</p>
+    <div class="forecast-message">{{ o.demand.caveat }}</div>{% endif %}
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>4. Trades worth a second look</h2></div></div>
+    {% if o.anomalies.available %}
+    <table class="data-table"><thead><tr><th>Trade</th><th>Date</th><th>Seller</th><th>Buyer</th><th>Credits</th><th>Price</th><th>Score</th><th>Why it stands out</th></tr></thead><tbody>
+    {% for a in o.anomalies['items'] %}<tr><td>#{{ a.trade_id }}</td><td>{{ a.date }}</td><td>{{ a.seller }}</td><td>{{ a.buyer }}</td><td>{{ "%.1f"|format(a.qty) }}</td><td>{{ "%.2f"|format(a.price) }}</td><td>{{ "%.2f"|format(a.score) }}</td><td>{{ a.why }}</td></tr>{% endfor %}
+    </tbody></table>
+    <p class="section-subtitle">{{ o.anomalies.note }}</p>
+    {% else %}<div class="forecast-message">{{ o.anomalies.message }}</div>{% endif %}
+</div>
+
+{% if o.portfolio.available %}
+<div class="data-card">
+    <div class="card-header"><div><h2>5. Your position</h2></div></div>
+    {% set P = o.portfolio %}
+    <table class="data-table"><tbody>
+    <tr><td>Credits held</td><td>{{ "%.1f"|format(P.position) }}</td></tr>
+    <tr><td>Average cost (FIFO)</td><td>{{ "%.2f"|format(P.avg_cost) }}</td></tr>
+    <tr><td>Realised P&amp;L</td><td>{{ "%+.0f"|format(P.realized) }}</td></tr>
+    <tr><td>Unrealised P&amp;L at {{ "%.2f"|format(P.mark_price) }}</td><td>{{ "%+.0f"|format(P.unrealized) }}</td></tr>
+    {% if P.risk %}<tr><td>One-day 95% value-at-risk / expected shortfall</td><td>{{ "%.0f"|format(P.risk.var) }} / {{ "%.0f"|format(P.risk.es) }}</td></tr>{% endif %}
+    </tbody></table>
+    <p class="section-subtitle">{{ P.note }}</p>
+</div>
+{% endif %}
+{% endif %}
+
+<div class="data-card" id="auctions">
+    <div class="card-header"><div><h2>Dutch auctions</h2></div></div>
+    <div class="explainer"><p><b>How a falling-price (Dutch) auction works.</b> The seller sets a start price, a lowest acceptable price (the reserve) and a duration of up to 30 days. The price falls in a straight line over that time. The first buyer to accept pays the price shown at that moment, for some or all of the credits.</p>
+    <p>If the clock ends and nothing sold, the unsold credits return to the seller. For a price you set yourself, use a <a href="/trade">fixed-price listing</a>.</p></div>
+    <table class="data-table"><thead><tr><th>#</th><th>Seller</th><th>Credits left</th><th>Price now</th><th>Reserve</th><th>Time left</th><th></th></tr></thead><tbody>
+    {% for a in auctions %}<tr><td>{{ a.auction_id }}</td><td>{{ a.est_name }}</td><td>{{ "%.2f"|format(a.remaining_credit) }}</td><td>{{ "%.2f"|format(a.price_now) }}</td><td>{{ "%.2f"|format(a.reserve_price) }}</td><td>{{ "%.0f"|format(a.minutes_left) }} min</td>
+        <td>
+        {% if a.seller_est_id != my_est or is_admin %}
+        <form method="POST" action="/auction/buy" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="auction_id" value="{{ a.auction_id }}">
+            {% if is_admin %}<input type="number" name="buyer_est_id" placeholder="buyer est id" required style="width:7em">{% endif %}
+            <input type="number" name="quantity" min="1" step="1" value="{{ "%d"|format(a.remaining_credit) }}" style="width:6em"><button type="submit">Buy</button></form>
+        {% endif %}
+        {% if is_admin or a.seller_est_id == my_est %}
+        <form method="POST" action="/auction/cancel" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="auction_id" value="{{ a.auction_id }}"><button type="submit">Cancel</button></form>
+        {% endif %}</td></tr>
+    {% else %}<tr><td colspan="7">No active auctions.</td></tr>{% endfor %}
+    </tbody></table>
+    <h3>Start an auction</h3>
+    <form method="POST" action="/auction/create" class="calc-grid">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if is_admin %}<div class="form-group"><label for="f-seller-est-id-5">Seller</label><select name="seller_est_id" id="f-seller-est-id-5">{% for e in ests %}<option value="{{ e.est_id }}">{{ e.est_name }}</option>{% endfor %}</select></div>{% endif %}
+        <div class="form-group"><label for="f-credit-amount-6">Credits</label><input type="number" name="credit_amount" min="1" step="1" required id="f-credit-amount-6"></div>
+        <div class="form-group"><label for="f-start-price-7">Start price</label><input type="number" name="start_price" min="0.01" step="any" required id="f-start-price-7"></div>
+        <div class="form-group"><label for="f-reserve-price-8">Reserve (lowest price)</label><input type="number" name="reserve_price" min="0" step="any" required id="f-reserve-price-8"></div>
+        <div class="form-group"><label for="f-duration-hours-9">Hours</label><input type="number" name="duration_hours" min="0.1" step="any" value="24" required id="f-duration-hours-9"></div>
+        <div class="form-group"><label>&nbsp;</label><button type="submit">Start</button></div>
+    </form>
+</div>
+
+{% if o.available %}
+<script src="/static/vendor/chart.umd.js"></script>
+<script>
+(function () {
+    var H = {{ o.price_history | tojson }};
+    new Chart(document.getElementById('px'), {type: 'line', data: {labels: H.map(function (h) { return h.day; }),
+        datasets: [{label: 'daily average price', data: H.map(function (h) { return h.price; }), borderColor: '#2c3e50', pointRadius: 0, spanGaps: true}]},
+        options: {plugins: {legend: {display: false}}}});
+})();
+</script>
+{% endif %}
+{% endblock %}

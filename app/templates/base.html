@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>{% block title %}CarbonX{% endblock %}</title>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <link rel="preload" href="/static/fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/static/fonts/literata.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="/static/shell.js"></script>
+    <script src="/static/help.js" defer></script>
+    <script src="/static/chart-theme.js"></script>
+</head>
+{%- set path = request.path %}
+{%- set admin = current_user and current_user.role == "admin" %}
+{%- macro item(href, label, exact=False) -%}
+    <li><a href="{{ href }}"{% if (exact and path == href) or (not exact and (path == href or path.startswith(href + "/"))) %} aria-current="page"{% endif %}>{{ label }}{{ caller() if caller else "" }}</a></li>
+{%- endmacro %}
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="shell">
+    <div class="topbar">
+        <a class="brand" href="/"><b>CarbonX</b></a>
+        <button type="button" id="nav-toggle" aria-controls="rail" aria-expanded="false">Menu</button>
+    </div>
+
+    <aside class="rail" id="rail">
+        <a class="brand" href="/"><b>CarbonX</b><small>Emissions, credits and a ledger you can check</small></a>
+        <nav aria-label="Main">
+            <div><h2>Overview</h2><ul>
+                {{ item("/", "Home", True) }}
+            </ul></div>
+            <div><h2>Emissions</h2><ul>
+                {{ item("/emissions", "Emissions") }}
+                {{ item("/calculator", "Calculator") }}
+                {{ item("/operations", "Operations") }}
+                {{ item("/twin", "Twin") }}
+                {{ item("/accounting", "Accounting" if admin else "Emission records") }}
+            </ul></div>
+            <div><h2>Credits</h2><ul>
+                {{ item("/compliance", "Carbon neutrality") }}
+                {{ item("/credits", "My credits") }}
+                {{ item("/trade", "Trading") }}
+                {{ item("/transactions", "Transactions") }}
+            </ul></div>
+            <div><h2>Market</h2><ul>
+                {{ item("/market", "Market") }}
+                {{ item("/market-intel", "Market AI") }}
+                {{ item("/outlook", "Outlook") }}
+                {{ item("/risk", "Risk") }}
+            </ul></div>
+            <div><h2>Intelligence</h2><ul>
+                {{ item("/insight", "Insight") }}
+                {{ item("/agent", "Agent") }}
+                {% if admin %}{{ item("/causal", "Causal") }}{{ item("/neural", "Neural") }}{% endif %}
+            </ul></div>
+            <div><h2>Trust</h2><ul>
+                {{ item("/ledger", "Ledger") }}
+                {{ item("/integrity", "Integrity") }}
+                {{ item("/anchors", "Anchors") }}
+                {{ item("/audit", "Audit") }}
+            </ul></div>
+            <div><h2>Account</h2><ul>
+                {{ item("/account", "Your account") }}
+                {% call item("/notifications", "Notifications") %}{% if unread_notifications %}<span class="count">{{ unread_notifications }}</span>{% endif %}{% endcall %}
+                {{ item("/keys", "API keys") }}
+                {{ item("/methodology", "Methodology") }}
+                {{ item("/design", "Design system") }}
+                {% if admin %}{{ item("/admin/users", "Users") }}{% endif %}
+            </ul></div>
+        </nav>
+        <div class="rail-foot">
+            {% if current_user %}
+                <span>Signed in as <a class="who" href="/account">{{ current_user.username }}</a> ({{ current_user.role }})</span>
+                <form action="/logout" method="POST">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit">Log out</button>
+                </form>
+            {% else %}
+                <div class="auth-links"><a href="/login">Log in</a><a href="/signup">Sign up</a></div>
+            {% endif %}
+            <button type="button" id="theme-toggle">Theme: match system</button>
+        </div>
+    </aside>
+
+    <div class="stage">
+        {% if config.DEMO_MODE %}
+        <div class="demo-banner" role="status">Demo with <strong>simulated data</strong>. It resets whenever the server restarts, so don't enter real information.</div>
+        {% endif %}
+        <main class="container" id="main">
+            {% with messages = get_flashed_messages(with_categories=true) %}
+            {% for category, message in messages %}
+            <div class="flash flash-{{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</div>
+            {% endfor %}
+            {% endwith %}
+
+            {% if current_user and current_user.role == 'company' and not current_user.est_id %}
+            <div class="notice">
+                Your account isn't linked to an establishment yet.
+                <a href="/add_establishment">Register one</a> or ask an admin to link you.
+            </div>
+            {% endif %}
+
+            {% block content %}
+            {% endblock %}
+        </main>
+    </div>
+</div>
+</body>
+</html>

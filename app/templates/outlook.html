@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page-header">
+    <h1>AI Outlook</h1>
+    <p>Forecasts are statistical projections from recorded data. Each one states how much data it rests on.</p>
+</div>
+
+<!-- PRICE -->
+<div class="data-card">
+    <div class="card-header"><div><h2>Credit price: next trading day</h2></div></div>
+
+    {% if prediction.available %}
+    <div class="forecast-grid">
+        <div><span>Latest price ({{ prediction.as_of }})</span><strong>₹{{ "%.2f"|format(prediction.current_price) }}</strong></div>
+        <div><span>Forecast</span><strong>₹{{ "%.2f"|format(prediction.predicted_price) }}</strong></div>
+        <div><span>{{ (prediction.interval_coverage * 100)|int }}% range</span>
+             <strong>₹{{ "%.2f"|format(prediction.interval_low) }} – ₹{{ "%.2f"|format(prediction.interval_high) }}</strong></div>
+    </div>
+    <p class="section-subtitle">
+        Method: {% if prediction.method == 'ridge' %}regularised linear model{% else %}last price (naive){% endif %}.
+        Backtest over {{ prediction.backtest_points }} past days: average error ₹{{ "%.2f"|format(prediction.mae) }}
+        vs ₹{{ "%.2f"|format(prediction.baseline_mae) }} for "tomorrow = today".
+    </p>
+    {% if prediction.message %}<div class="forecast-message">{{ prediction.message }}</div>{% endif %}
+    {% else %}
+    <div class="forecast-message">{{ prediction.message }}</div>
+    {% endif %}
+</div>
+
+<!-- REFERENCE PRICE -->
+<div class="data-card">
+    <div class="card-header"><div>
+        <h2>Reference price</h2>
+        <p>An advisory fair-value estimate. Every step is shown, and every adjustment is capped.</p>
+    </div></div>
+    {% if reference.available %}
+    <div class="forecast-grid">
+        <div><span>Anchor ({{ 'VWAP of last ' ~ reference.n_trades_used ~ ' trades' if reference.anchor_source == 'vwap' else 'bid/ask midpoint' }})</span><strong>₹{{ "%.2f"|format(reference.anchor) }}</strong></div>
+        <div><span>Demand/supply pressure</span><strong>{{ "%+.2f"|format(reference.pressure.adjustment_pct) }}%</strong></div>
+        <div><span>Validated forecast pull</span><strong>{{ "%+.2f"|format(reference.forecast.nudge_pct) }}%</strong></div>
+        <div><span>Reference price</span><strong>₹{{ "%.2f"|format(reference.reference_price) }}</strong></div>
+    </div>
+    <p class="section-subtitle">Range ₹{{ "%.2f"|format(reference.low) }} &ndash; ₹{{ "%.2f"|format(reference.high) }} &middot; {{ reference.confidence }} confidence.
+        Pressure compares {{ "%.2f"|format(reference.pressure.needed) }} credits needed with {{ "%.2f"|format(reference.pressure.listed) }} listed.
+        The weights are judgement calls, not fitted values, because there is not yet enough history to calibrate them.</p>
+    {% for n in reference.notes %}<div class="forecast-message">{{ n }}</div>{% endfor %}
+    {% else %}
+    <div class="forecast-message">{{ reference.message }}</div>
+    {% endif %}
+</div>
+
+<!-- DEMAND / SUPPLY -->
+<div class="data-card">
+    <div class="card-header"><div>
+        <h2>Credit demand vs supply</h2>
+        <p>Demand = credits establishments will need to cover their projected shortfall; supply = credits currently listed for sale.</p>
+    </div></div>
+    <div class="forecast-grid">
+        <div><span>Needed now (existing deficits)</span><strong>{{ "%.2f"|format(outlook.credits_needed_now) }}</strong></div>
+        <div><span>Needed next period</span><strong>{{ "%.2f"|format(outlook.credits_needed_next) }}</strong></div>
+        <div><span>Listed for sale</span><strong>{{ "%.2f"|format(outlook.credits_listed) }}</strong></div>
+        <div><span>Market pressure</span>
+             <strong>{{ outlook.pressure_label }}{% if outlook.pressure is not none and outlook.credits_needed_next > 0 %} ({{ "%.2f"|format(outlook.pressure) }}×){% endif %}</strong></div>
+    </div>
+</div>
+
+<!-- EMISSIONS -->
+<div class="data-card">
+    <div class="card-header"><div>
+        <h2>Emission outlook by establishment</h2>
+        <p>Linear trend with an 80% range. A "breach" is when total emissions cross the allowed limit.</p>
+    </div></div>
+
+    {% set rows = outlook.establishments | selectattr("available") | list %}
+    {% if rows %}
+    <div class="table-container">
+        <table>
+            <thead>
+                <tr><th>Establishment</th><th>Trend</th><th>Next period</th><th>Data</th><th>Limit status</th></tr>
+            </thead>
+            <tbody>
+                {% for r in rows %}
+                <tr>
+                    <td><strong>{{ r.est_name }}</strong></td>
+                    <td>{{ r.trend }}{% if r.trend != 'flat' %} ({{ "%+.0f"|format(r.slope_per_period_kg) }} kg / period){% endif %}</td>
+                    <td>{{ "%.0f"|format(r.next_emission_kg) }} kg
+                        <br><small>{{ "%.0f"|format(r.next_low_kg) }} – {{ "%.0f"|format(r.next_high_kg) }} ({{ r.next_period }})</small></td>
+                    <td>{{ r.n_periods }} periods<br><small>{{ r.confidence }} confidence</small></td>
+                    <td>
+                        {% if r.already_in_deficit %}Already over limit
+                        {% elif r.breach_in_periods %}Breach in {{ r.breach_in_periods }} period(s) (~{{ r.breach_period }})
+                        {% else %}Within limit for the next {{ r.horizon }} periods{% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="section-subtitle">No establishment has enough history yet.</p>
+    {% endif %}
+
+    {% set short = outlook.establishments | rejectattr("available") | list %}
+    {% if short %}
+    <p class="section-subtitle">{{ short | length }} establishment(s) have too few periods to forecast (at least 3 are needed, in YYYY or YYYY-MM format).</p>
+    {% endif %}
+</div>
+
+{% if chart %}
+<div class="data-card">
+    <div class="card-header"><div>
+        <h2>Emission history and forecast</h2>
+        <p>Solid line: reported. Dashed: forecast with its 80% range.</p>
+    </div></div>
+    <select id="estPick" aria-label="Establishment">
+        {% for c in chart %}<option value="{{ loop.index0 }}">{{ c.name }}</option>{% endfor %}
+    </select>
+    <div class="chart-container"><canvas id="emissionChart"></canvas></div>
+</div>
+<script src="/static/vendor/chart.umd.js"></script>
+<script>
+(function () {
+    const data = {{ chart|tojson }};
+    const pick = document.getElementById('estPick');
+    let chart;
+    function draw(i) {
+        const d = data[i];
+        const labels = d.history.map(h => h.period).concat(d.steps.map(s => s.period));
+        const pad = new Array(d.history.length - 1).fill(null);
+        const last = d.history[d.history.length - 1].emission_kg;
+        const cfg = {
+            type: 'line',
+            data: { labels: labels, datasets: [
+                { label: 'Reported (kg)', data: d.history.map(h => h.emission_kg).concat(d.steps.map(() => null)), borderColor: '#1f6feb', tension: .15 },
+                { label: 'Forecast', data: pad.concat([last]).concat(d.steps.map(s => s.kg)), borderColor: '#e2762b', borderDash: [6, 4], tension: .15 },
+                { label: '80% low', data: pad.concat([last]).concat(d.steps.map(s => s.low)), borderColor: '#bbb', borderDash: [2, 3], pointRadius: 0 },
+                { label: '80% high', data: pad.concat([last]).concat(d.steps.map(s => s.high)), borderColor: '#bbb', borderDash: [2, 3], pointRadius: 0 }
+            ] },
+            options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, title: { display: true, text: 'kg CO2' } } } }
+        };
+        if (chart) chart.destroy();
+        chart = new Chart(document.getElementById('emissionChart'), cfg);
+    }
+    pick.addEventListener('change', () => draw(+pick.value));
+    draw(0);
+})();
+</script>
+{% endif %}
+
+{% endblock %}

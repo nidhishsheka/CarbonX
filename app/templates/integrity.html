@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf %}
+{% block title %}Integrity{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1>Integrity</h1>
+    <p>Three records can be re-derived from scratch: the trade ledger, the credit history and the emission calculations. This page re-checks them now, and stores a fingerprint so a later change to old data shows up.</p>
+</div>
+
+<div class="explainer"><p><b>What these checks mean.</b> Every credit, trade and emission figure is chained to the record before it, like numbered pages sealed one after another. The checks recompute those seals from the stored data. If any old entry was altered or removed, a check fails and names where.</p>
+    <p>A saved checkpoint stores today's seal. Later, if old data no longer matches it, the change is detected even if someone also recalculated the seals. A passing result shows the records are internally consistent; it does not prove the original data was true.</p></div>
+
+<section class="sheet" aria-labelledby="h-now">
+    <div class="card-header">
+        <h2 id="h-now">{% if lifecycle.ok and marks.ok %}All checks pass{% else %}Something does not add up{% endif %}</h2>
+        <p>Credit history: {{ lifecycle.events }} events in {{ lifecycle.batches }} batches. Checkpoints stored: {{ marks.checkpoints }}.</p>
+    </div>
+    {% if lifecycle.ok %}<p><span class="rule-ok">Credits:</span> the event chain, serial ranges, holdings, balances and every wallet agree.</p>
+    {% else %}<div class="form-error" role="alert"><b>Credits:</b><ul style="margin:var(--s-2) 0 0 var(--s-4);padding:0">{% for p in lifecycle.problems %}<li>{{ p }}</li>{% endfor %}</ul></div>{% endif %}
+    {% if marks.ok %}<p><span class="rule-ok">Checkpoints:</span> every stored checkpoint still matches the history it was taken from.</p>
+    {% else %}<div class="form-error" role="alert"><b>Checkpoints:</b><ul style="margin:var(--s-2) 0 0 var(--s-4);padding:0">{% for p in marks.problems %}<li>{{ p }}</li>{% endfor %}</ul></div>{% endif %}
+</section>
+
+<section class="sheet" aria-labelledby="h-fp">
+    <div class="card-header"><h2 id="h-fp">Current fingerprint</h2>
+        <p>One value that changes if any trade, credit event or emission figure changes. Publish it somewhere you do not control, such as an email to yourself or a public post, to make later tampering provable.</p></div>
+    <p class="small muted">Combined</p><p><span class="hash">{{ cur.combined }}</span></p>
+    <div class="table-container"><table>
+        <thead><tr><th>Record</th><th class="num">Latest</th><th>Root</th></tr></thead>
+        <tbody>
+            <tr><td>Trade ledger</td><td class="num">block {{ cur.trade_head }}</td><td><span class="hash">{{ cur.trade_root }}</span></td></tr>
+            <tr><td>Credit history</td><td class="num">event {{ cur.credit_head }}</td><td><span class="hash">{{ cur.credit_root }}</span></td></tr>
+            <tr><td>Emission calculations</td><td class="num">{{ cur.calc_count }} records</td><td><span class="hash">{{ cur.calc_root }}</span></td></tr>
+        </tbody>
+    </table></div>
+    <p class="small muted" style="margin-top:var(--s-3)">The calculations root is informational: calculation rows can legitimately change, so only the other two are tamper-evident.</p>
+    {% if is_admin %}<form method="post" action="/integrity/checkpoint">{{ csrf() }}<button type="submit">Save checkpoint</button></form>{% endif %}
+</section>
+
+<section class="sheet" aria-labelledby="h-cp">
+    <div class="card-header"><h2 id="h-cp">Checkpoints</h2><p>Saved fingerprints. They can be added but never changed or removed.</p></div>
+    {% if checkpoints %}
+    <div class="table-container"><table>
+        <thead><tr><th>#</th><th>Saved</th><th>By</th><th class="num">Credit event</th><th>Combined</th></tr></thead>
+        <tbody>{% for c in checkpoints %}<tr><td>{{ c.checkpoint_id }}</td><td>{{ c.created_at }}</td><td>{{ c.created_by }}</td><td class="num">{{ c.credit_head }}</td><td><span class="hash">{{ c.combined[:24] }}…</span></td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% else %}<div class="empty-state"><h3>No checkpoints yet</h3><p>{% if is_admin %}Save one above to pin down the state of the books today.{% else %}An administrator can save one to pin down the state of the books.{% endif %}</p></div>{% endif %}
+</section>
+{% endblock %}

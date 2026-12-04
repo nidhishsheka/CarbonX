@@ -1,0 +1,537 @@
+{% extends "base.html" %}
+
+{% block title %}Carbon Credit Marketplace | CarbonX{% endblock %}
+
+{% block content %}
+
+<div class="page-header">
+    <h1>Carbon Credit Marketplace</h1>
+    <p>Buy and sell verified carbon credits between establishments.</p>
+</div>
+
+<div class="explainer"><p><b>Two ways to sell.</b> A listing here has a fixed price: buyers take it or leave it. A <a href="/market-intel#auctions">falling-price auction</a> starts high and drops on a clock until someone accepts, which suits credits whose value you are unsure of.</p>
+    <p>Credits are traded in whole tonnes. Credits already listed or in an auction are locked until the offer is sold or cancelled.</p></div>
+
+
+<!-- SELL -->
+
+<div class="trade-grid">
+
+    <div class="trade-card">
+
+        <h2>Sell Carbon Credits</h2>
+        <p class="section-subtitle">
+            List your available carbon credits for sale.
+        </p>
+
+        <form action="/create-listing" method="POST">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+            <div class="form-group">
+                <label for="f-seller-est-id-1">Seller</label>
+
+                <select name="seller_est_id" required id="f-seller-est-id-1">
+                    <option value="">Select Seller</option>
+
+                    {% for establishment in establishments %}
+                    <option value="{{ establishment.est_id }}">
+                        {{ establishment.est_name }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+
+            <div class="form-group">
+                <label for="f-credit-amount-2">Credits to Sell</label>
+
+                <input
+                    type="number"
+                    name="credit_amount"
+                    min="1"
+                    step="1"
+                    placeholder="Credits (whole tonnes)"
+                    required id="f-credit-amount-2">
+                <span class="hint">Whole tonnes only: 1 credit = 1 tonne of CO&#8322;e.</span>
+            </div>
+
+
+            <div class="form-group">
+                <label for="f-price-per-credit-3">Price per Credit (₹)</label>
+
+                <input
+                    type="number"
+                    name="price_per_credit"
+                    min="0.01"
+                    step="0.01"
+                    placeholder="Price"
+                    required id="f-price-per-credit-3">
+            </div>
+
+
+            <button type="submit">
+                Create Listing
+            </button>
+
+        </form>
+
+    </div>
+
+
+    <!-- AI FORECAST -->
+
+    <div class="trade-card ai-card">
+
+        <div class="card-icon">🤖</div>
+
+        <h2>Reference Price</h2>
+
+        {% if reference.available %}
+            <div class="forecast-grid">
+                <div>
+                    <span>Suggested price / credit</span>
+                    <strong>₹{{ reference.reference_price }}</strong>
+                </div>
+                <div>
+                    <span>Likely range</span>
+                    <strong>₹{{ reference.low }}–{{ reference.high }}</strong>
+                </div>
+            </div>
+            <p class="section-subtitle">{{ reference.confidence }} confidence &middot; based on {{ reference.n_trades_used }} recent trade(s).
+                Advisory only: the order book decides what trades.</p>
+            {% for n in reference.notes[:2] %}<div class="forecast-message">{{ n }}</div>{% endfor %}
+        {% else %}
+            <div class="forecast-message">{{ reference.message }}</div>
+        {% endif %}
+
+        <h2 style="margin-top:20px">AI Market Forecast</h2>
+
+        {% if prediction.available %}
+
+            <div class="forecast-grid">
+
+                <div>
+                    <span>Current Price</span>
+                    <strong>₹{{ prediction.current_price }}</strong>
+                </div>
+
+                <div>
+                    <span>Predicted Price</span>
+                    <strong>₹{{ prediction.predicted_price }}</strong>
+                </div>
+
+                <div>
+                    <span>{{ (prediction.interval_coverage * 100)|int }}% range</span>
+                    <strong>₹{{ prediction.interval_low }}–{{ prediction.interval_high }}</strong>
+                </div>
+
+            </div>
+
+            {% if prediction.message %}
+            <div class="forecast-message">{{ prediction.message }}</div>
+            {% endif %}
+
+        {% else %}
+
+            <div class="forecast-message">
+                {{ prediction.message }}
+            </div>
+
+        {% endif %}
+
+        <a href="/outlook" class="secondary-button">
+            View AI Outlook
+        </a>
+
+    </div>
+
+</div>
+
+<div class="trade-card wallet-section">
+
+    <div class="section-header">
+        <div>
+            <h2>Credit Wallet</h2>
+            <p>Current carbon credit holdings of each establishment.</p>
+        </div>
+    </div>
+
+    <div class="wallet-table-wrapper">
+        <table class="wallet-table">
+            <thead>
+                <tr>
+                    <th>Establishment</th>
+                    <th>Available Credits</th>
+                    <th>Reserved Credits</th>
+                    <th>Tradable Credits</th>
+                </tr>
+            </thead>
+
+            <tbody>
+                {% for wallet in wallets %}
+                <tr>
+                    <td>
+                        <strong>{{ wallet.est_name }}</strong>
+                    </td>
+
+                    <td>
+                        {{ "%d"|format(wallet.available_credit) }}
+                    </td>
+
+                    <td>
+                        {{ "%d"|format(wallet.reserved_credit) }}
+                    </td>
+
+                    <td>
+                        <strong>
+                            {{ "%d"|format(
+                                wallet.available_credit - wallet.reserved_credit
+                            ) }}
+                        </strong>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+</div>
+
+
+<!-- ORDER BOOK: BIDS -->
+
+<div class="data-card">
+
+    <div class="card-header">
+        <div>
+            <h2>Bids</h2>
+            <p>Offer to buy at a maximum price. Your bid fills instantly against the cheapest matching listings; anything left waits here.</p>
+        </div>
+    </div>
+
+    <div class="book-spread">
+        <span><strong>Best bid:</strong> {% if best_bid is not none %}₹{{ "%.2f"|format(best_bid) }}{% else %}&mdash;{% endif %}</span>
+        <span><strong>Best ask:</strong> {% if best_ask is not none %}₹{{ "%.2f"|format(best_ask) }}{% else %}&mdash;{% endif %}</span>
+        {% if best_bid is not none and best_ask is not none %}
+        <span><strong>Spread:</strong> ₹{{ "%.2f"|format(best_ask - best_bid) }}</span>
+        {% endif %}
+    </div>
+
+    <form action="/place-bid" method="POST" class="buy-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+        <select name="buyer_est_id" required aria-label="Bid as establishment">
+            <option value="">Buyer</option>
+            {% for establishment in establishments %}
+            <option value="{{ establishment.est_id }}">{{ establishment.est_name }}</option>
+            {% endfor %}
+        </select>
+
+        <input type="number" name="credit_amount" min="1" step="1" placeholder="Credits (whole tonnes)" aria-label="Credits to bid for, in whole tonnes" required>
+        <input type="number" name="max_price" min="0" step="0.01" placeholder="Max price / credit (₹)" aria-label="Maximum price per credit in rupees" required>
+
+        <button type="submit">Place Bid</button>
+    </form>
+
+    {% if bids %}
+    <div class="table-container">
+        <table>
+            <thead>
+                <tr><th>Buyer</th><th>Credits Wanted</th><th>Max Price / Credit</th><th></th></tr>
+            </thead>
+            <tbody>
+                {% for bid in bids %}
+                <tr>
+                    <td><strong>{{ bid.est_name }}</strong></td>
+                    <td>{{ "%d"|format(bid.remaining_credit) }}</td>
+                    <td>₹{{ "%.2f"|format(bid.max_price) }}</td>
+                    <td>
+                        {% if is_admin or bid.buyer_est_id == my_est_id %}
+                        <form action="/cancel-bid" method="POST" class="cancel-form">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="bid_id" value="{{ bid.bid_id }}">
+                            <button type="submit">Cancel bid</button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="section-subtitle">No open bids.</p>
+    {% endif %}
+
+</div>
+
+
+<!-- MARKETPLACE -->
+
+<div class="data-card">
+
+    <div class="card-header">
+
+        <div>
+            <h2>Active Listings</h2>
+            <p>Carbon credits currently available for purchase.</p>
+        </div>
+
+    </div>
+
+
+    {% if listings %}
+
+    <div class="table-container">
+
+        <table>
+
+            <thead>
+                <tr>
+                    <th>Seller</th>
+                    <th>Credits Available</th>
+                    <th>Price / Credit</th>
+                    <th>Total Value</th>
+                    <th>Purchase</th>
+                </tr>
+            </thead>
+
+            <tbody>
+
+                {% for listing in listings %}
+
+                <tr>
+
+                    <td>
+                        <strong>{{ listing.est_name }}</strong>
+                    </td>
+
+                    <td>
+                        {{ "%d"|format(listing.remaining_credit) }}
+                    </td>
+
+                    <td>
+                        ₹{{ "%.2f"|format(listing.price_per_credit) }}
+                    </td>
+
+                    <td>
+                        ₹{{ "%.2f"|format(
+                            listing.remaining_credit *
+                            listing.price_per_credit
+                        ) }}
+                    </td>
+
+                    <td>
+
+                        <form
+                            action="/buy-credit"
+                            method="POST"
+                            class="buy-form">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                            <input
+                                type="hidden"
+                                name="listing_id"
+                                value="{{ listing.listing_id }}">
+
+
+                            <select
+                                name="buyer_est_id" aria-label="Buy as establishment"
+                                required>
+
+                                <option value="">
+                                    Buyer
+                                </option>
+
+                                {% for establishment in establishments %}
+
+                                    {% if establishment.est_id != listing.seller_est_id %}
+
+                                    <option value="{{ establishment.est_id }}">
+                                        {{ establishment.est_name }}
+                                    </option>
+
+                                    {% endif %}
+
+                                {% endfor %}
+
+                            </select>
+
+
+                            <input
+                                type="number"
+                                name="quantity" aria-label="Credits to buy, in whole tonnes"
+                                min="1"
+                                max="{{ listing.remaining_credit|int }}"
+                                step="1"
+                                placeholder="Credits"
+                                required>
+
+
+                            <button type="submit">
+                                Buy
+                            </button>
+
+                        </form>
+
+                        {% if is_admin or listing.seller_est_id == my_est_id %}
+                        <form action="/cancel-listing" method="POST" class="cancel-form">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="listing_id" value="{{ listing.listing_id }}">
+                            <button type="submit" title="Withdraw this listing and release the reserved credits">Cancel listing</button>
+                        </form>
+                        {% endif %}
+
+                    </td>
+
+                </tr>
+
+                {% endfor %}
+
+            </tbody>
+
+        </table>
+
+    </div>
+
+    {% else %}
+
+    <div class="empty-state">
+
+        <h3>No active listings</h3>
+
+        <p>
+            There are currently no carbon credits available for purchase.
+        </p>
+
+    </div>
+
+    {% endif %}
+
+</div>
+
+
+<!-- TRANSACTION HISTORY -->
+
+<div class="data-card">
+
+    <div class="card-header">
+
+        <div>
+            <h2>Transaction History</h2>
+            <p>Recent carbon credit trades.</p>
+        </div>
+
+        <a href="/transactions" class="secondary-button">
+            View All
+        </a>
+
+    </div>
+
+
+    {% if transactions %}
+
+    <div class="table-container">
+
+        <table>
+
+            <thead>
+                <tr>
+                    <th>Seller</th>
+                    <th>Buyer</th>
+                    <th>Credits</th>
+                    <th>Price / Credit</th>
+                    <th>Total Value</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+
+            <tbody>
+
+                {% for transaction in transactions %}
+
+                <tr>
+
+                    <td>{{ transaction.seller }}</td>
+
+                    <td>{{ transaction.buyer }}</td>
+
+                    <td>{{ transaction.credit_amount }}</td>
+
+                    <td>
+                        ₹{{ "%.2f"|format(transaction.price_per_credit) }}
+                    </td>
+
+                    <td>
+                        <strong>
+                            ₹{{ "%.2f"|format(transaction.total_amount) }}
+                        </strong>
+                    </td>
+
+                    <td>
+                        <span class="status-badge">
+                            {{ transaction.status }}
+                        </span>
+                    </td>
+
+                </tr>
+
+                {% endfor %}
+
+            </tbody>
+
+        </table>
+
+    </div>
+
+    {% else %}
+
+    <div class="empty-state">
+        <p>No transactions found.</p>
+    </div>
+
+    {% endif %}
+
+</div>
+
+
+<!-- MARKET ANALYTICS -->
+
+<div class="data-card">
+
+    <div class="card-header">
+
+        <div>
+            <h2>Market Snapshot</h2>
+            <p>Current marketplace statistics.</p>
+        </div>
+
+        <a href="/market" class="secondary-button">
+            Full Analytics
+        </a>
+
+    </div>
+
+
+    <div class="analytics-grid">
+
+        <div class="analytics-card">
+            <span>Active Listings</span>
+            <strong>{{ active_listings }}</strong>
+        </div>
+
+        <div class="analytics-card">
+            <span>Credits Available</span>
+            <strong>{{ credits_available }}</strong>
+        </div>
+
+        <div class="analytics-card">
+            <span>Average Price</span>
+            <strong>₹{{ "%.2f"|format(average_price) }}</strong>
+        </div>
+
+    </div>
+
+</div>
+
+{% endblock %}

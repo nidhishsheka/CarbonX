@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page-header">
+    <h1>Carbon Risk &amp; Alerts</h1>
+    <p>{% if is_admin %}Risk scores for every establishment, plus the anomaly alerts behind them.{% else %}Your establishment's risk score and any alerts that involve it.{% endif %}
+       Scores are transparent rules with the points shown, not a trained model. Alerts are leads to review, not findings of wrongdoing.</p>
+</div>
+
+{% if not rows %}
+<div class="data-card"><p class="section-subtitle">No risk data yet{% if not is_admin %} &mdash; your account needs to be linked to an establishment with recorded activity{% endif %}.</p></div>
+{% else %}
+
+{% if is_admin and chart %}
+<div class="data-card">
+    <div class="card-header"><div><h2>Highest risk scores</h2><p>0&ndash;30 Low &middot; 31&ndash;60 Medium &middot; 61&ndash;80 High &middot; 81&ndash;100 Critical</p></div></div>
+    <div class="chart-container"><canvas id="riskChart"></canvas></div>
+</div>
+{% endif %}
+
+<div class="data-card">
+    <div class="card-header"><div><h2>{% if is_admin %}Risk by establishment{% else %}Your risk score{% endif %}</h2></div></div>
+    <div class="table-container">
+        <table>
+            <thead><tr><th>Score</th><th>Establishment</th><th>Breakdown (points / max)</th><th>Alerts</th></tr></thead>
+            <tbody>
+            {% for r in rows %}
+            <tr>
+                <td><span class="band band-{{ r.band|lower }}">{{ r.score }} &middot; {{ r.band }}</span></td>
+                <td><strong>{{ r.est_name }}</strong><br><small>{{ r.sector }}{% if not r.has_data %} &middot; no emission data{% endif %}</small></td>
+                <td>
+                    {% for c in r.components %}
+                    <div class="comp" title="{{ c.detail }}"><span>{{ c.name }}</span> <strong>{{ "%.0f"|format(c.points) }}/{{ c.max }}</strong> <small>{{ c.detail }}</small></div>
+                    {% endfor %}
+                </td>
+                <td>{{ r.n_alerts }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+
+<div class="data-card">
+    <div class="card-header"><div><h2>Alerts</h2></div></div>
+    {% if alerts %}
+    <div class="table-container">
+        <table>
+            <thead><tr><th>Severity</th><th>Type</th><th>Detail</th></tr></thead>
+            <tbody>
+            {% for a in alerts %}
+            <tr>
+                <td><span class="band sev-{{ a.severity }}">{{ a.severity }}</span></td>
+                <td>{{ a.kind.replace('_', ' ') }}</td>
+                <td>{{ a.message }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="section-subtitle">No alerts.</p>
+    {% endif %}
+</div>
+
+{% if is_admin and chart %}
+<script src="/static/vendor/chart.umd.js"></script>
+<script>
+(function () {
+    const data = {{ chart|tojson }};
+    const colors = { Low: '#2e9e5b', Medium: '#e0a526', High: '#e2762b', Critical: '#c93a3a' };
+    new Chart(document.getElementById('riskChart'), {
+        type: 'bar',
+        data: { labels: data.map(d => d.name),
+                datasets: [{ label: 'Risk score', data: data.map(d => d.score), backgroundColor: data.map(d => colors[d.band]) }] },
+        options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+                   scales: { x: { min: 0, max: 100 } }, plugins: { legend: { display: false } } }
+    });
+})();
+</script>
+{% endif %}
+
+{% endblock %}

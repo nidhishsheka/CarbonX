@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% from "_macros.html" import prov %}
+{% block title %}Home{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1>Home</h1>
+    <p>{{ trust.total }} credits {{ "on the platform" if trust.scope == "platform" else "held by you" }}. How far they can be trusted is the first thing to check.</p>
+</div>
+
+<section class="sheet" aria-labelledby="h-trust">
+    <div class="card-header"><h2 id="h-trust">Where the credits come from</h2>
+        <p>Only verified credits come from reviewed evidence. Simulated and legacy credits exist so the market and old balances keep working, and are labelled wherever they appear.</p></div>
+    {% set src = [("verified", "Verified"), ("simulated", "Simulated"), ("legacy_opening", "Legacy opening")] %}
+    {% if trust.total %}
+    <div class="ribbon" role="img" aria-label="{% for k, l in src %}{{ trust.by_source.get(k, 0) }} {{ l|lower }}{{ ', ' if not loop.last }}{% endfor %}">
+        {% for k, l in src %}{% if trust.by_source.get(k) %}<i class="{{ 'legacy' if k == 'legacy_opening' else k }}" style="flex: {{ trust.by_source[k] }}"></i>{% endif %}{% endfor %}
+    </div>
+    <ul class="legend">{% for k, l in src %}<li>{{ prov(k) }} <b>{{ trust.by_source.get(k, 0) }}</b></li>{% endfor %}</ul>
+    {% else %}
+    <div class="empty-state"><h3>No credits yet</h3><p>Request an issuance once your emission records are verified, or buy credits on the trading page.</p></div>
+    {% endif %}
+    <a class="button secondary" href="/credits">Open credits</a>
+</section>
+
+{% if trust.attention %}
+<section class="sheet" aria-labelledby="h-attn">
+    <div class="card-header"><h2 id="h-attn">Needs attention</h2></div>
+    <ul style="margin:0;padding-left:var(--s-4)">{% for text, href in trust.attention %}<li><a href="{{ href }}">{{ text }}</a></li>{% endfor %}</ul>
+</section>
+{% endif %}
+
+<div class="menu-grid">
+    <a href="/add_establishment" class="menu-card"><h2>Establishments</h2><p>Add and manage establishments. {{ total_est }} registered.</p></a>
+    <a href="/add_activity" class="menu-card"><h2>Activities</h2><p>Record energy and fuel use. {{ total_act }} recorded.</p></a>
+    <a href="/emissions" class="menu-card"><h2>Emissions</h2><p>Track and calculate carbon emissions. {{ total_em }} records.</p></a>
+    <a href="/report" class="menu-card"><h2>Reports</h2><p>Allowance surplus and emission reports.</p></a>
+    <a href="/trade" class="menu-card"><h2>Carbon trading</h2><p>Buy and sell credits in whole tonnes.</p></a>
+    <a href="/transactions" class="menu-card"><h2>Transactions</h2><p>Completed credit trades.</p></a>
+</div>
+{% endblock %}

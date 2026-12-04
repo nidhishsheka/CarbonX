@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page-header">
+    <h1>Emission Calculator</h1>
+    <p>One engine, two questions. <strong>From activity</strong>: what did the energy and materials I used emit? <strong>From operating conditions</strong>:
+       what should a plant like mine emit, and what would an upgrade change? Factors are illustrative defaults, not an audited inventory.</p>
+</div>
+
+<div class="data-card">
+    <div class="tabs" role="tablist">
+        <button type="button" class="tab active" data-mode="activity">From activity data</button>
+        <button type="button" class="tab" data-mode="drivers">From operating conditions</button>
+    </div>
+
+    <form id="calc" autocomplete="off">
+        <div class="calc-grid">
+            <div class="form-group"><label for="sector">Sector</label>
+                <select id="sector">{% for s in sectors %}<option value="{{ s.key }}" {{ 'selected' if s.key == 'steel' }}>{{ s.label }}</option>{% endfor %}</select></div>
+            <div class="form-group"><label for="fuel_type">Fuel</label>
+                <select id="fuel_type">{% for f in fuels %}<option value="{{ f }}" {{ 'selected' if f == 'coal' }}>{{ f.replace('_', ' ') }}</option>{% endfor %}</select></div>
+            <div class="form-group"><label for="grid_factor">Grid factor (kg CO&#8322;e/kWh)</label><input id="grid_factor" type="number" step="any" min="0" value="0.82"></div>
+            <div class="form-group"><label for="production_t">Production (t / month)</label><input id="production_t" type="number" step="any" min="0" value="800"></div>
+        </div>
+
+        <div class="calc-grid mode-activity">
+            <div class="form-group"><label for="electricity_kwh">Electricity (kWh)</label><input id="electricity_kwh" type="number" step="any" min="0" value="410000"></div>
+            <div class="form-group"><label for="renewable_share">Renewable share (0&ndash;1)</label><input id="renewable_share" type="number" step="any" min="0" max="1" value="0.2"></div>
+            <div class="form-group"><label for="fuel_gj">Fuel (GJ)</label><input id="fuel_gj" type="number" step="any" min="0" value="12500"></div>
+            <div class="form-group"><label for="raw_material_t">Raw material (t)</label><input id="raw_material_t" type="number" step="any" min="0" value="1280"></div>
+            <div class="form-group"><label for="waste_t">Waste (t)</label><input id="waste_t" type="number" step="any" min="0" value="40"></div>
+        </div>
+
+        <div class="calc-grid mode-drivers" hidden>
+            <div class="form-group"><label for="capacity_t">Capacity (t / month)</label><input id="capacity_t" type="number" step="any" min="1" value="1000"></div>
+            <div class="form-group"><label for="operating_hours">Operating hours</label><input id="operating_hours" type="number" step="any" min="0" max="744" value="620"></div>
+            <div class="form-group"><label for="temp_c">Average temperature (&deg;C)</label><input id="temp_c" type="number" step="any" value="31"></div>
+            <div class="form-group"><label for="age_years">Equipment age (years)</label><input id="age_years" type="number" step="any" min="0" value="14"></div>
+            <div class="form-group"><label for="mgmt_score">Management score (0&ndash;1)</label><input id="mgmt_score" type="number" step="any" min="0" max="1" value="0.5"></div>
+            <div class="form-group"><label for="automation">Automation (0&ndash;1)</label><input id="automation" type="number" step="any" min="0" max="1" value="0.3"></div>
+        </div>
+
+        <fieldset class="mode-drivers levers" hidden>
+            <legend>Scenario levers (leave at 0 for business as usual)</legend>
+            <div class="calc-grid">
+                <div class="form-group"><label for="fx_renewable">Renewable electricity share</label><input id="fx_renewable" type="number" step="0.05" min="0" max="1" value="0"></div>
+                <div class="form-group"><label for="fx_elec">Electricity efficiency gain</label><input id="fx_elec" type="number" step="0.05" min="0" max="0.95" value="0"></div>
+                <div class="form-group"><label for="fx_fuel">Fuel efficiency gain</label><input id="fx_fuel" type="number" step="0.05" min="0" max="0.95" value="0"></div>
+                <div class="form-group"><label for="fx_process">Process-emission saving</label><input id="fx_process" type="number" step="0.05" min="0" max="0.95" value="0"></div>
+            </div>
+        </fieldset>
+
+        <button type="submit" class="primary-button">Calculate</button>
+        <span id="calc-error" class="form-error" hidden></span>
+    </form>
+</div>
+
+<div class="data-card" id="result" hidden>
+    <div class="card-header"><div><h2>Result</h2><p id="result-note"></p></div></div>
+    <div class="forecast-grid">
+        <div><span>Total (scopes 1+2+3)</span><strong id="r-total"></strong></div>
+        <div><span>Regulated (scopes 1+2)</span><strong id="r-reg"></strong></div>
+        <div><span>Regulated per tonne</span><strong id="r-int"></strong></div>
+        <div id="r-saving-box" hidden><span>Saved by the scenario</span><strong id="r-saving"></strong></div>
+    </div>
+    <div class="stack-bar" id="bar" role="img" aria-label="Emissions by source"></div>
+    <div class="stack-legend" id="legend"></div>
+    <div class="table-container"><table>
+        <thead><tr><th>Source</th><th>Scope</th><th>kg CO&#8322;e</th><th>Share</th></tr></thead>
+        <tbody id="rows"></tbody>
+    </table></div>
+    <p class="section-subtitle" id="expected" hidden></p>
+</div>
+
+<script>
+(function () {
+    const SOURCES = [
+        ['electricity_kg', 'Electricity', 2, '#2a9d8f'], ['fuel_kg', 'Fuel', 1, '#e76f51'], ['process_kg', 'Process', 1, '#e9a23b'],
+        ['material_kg', 'Raw materials', 3, '#577590'], ['waste_kg', 'Waste', 3, '#9aa5b1']];
+    const $ = id => document.getElementById(id);
+    const num = id => { const v = $(id).value.trim(); return v === '' ? undefined : Number(v); };
+    const fmt = (v, d = 0) => v.toLocaleString(undefined, { maximumFractionDigits: d });
+    let mode = 'activity';
+
+    document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+        mode = t.dataset.mode;
+        document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
+        document.querySelectorAll('.mode-activity').forEach(e => e.hidden = mode !== 'activity');
+        document.querySelectorAll('.mode-drivers').forEach(e => e.hidden = mode !== 'drivers');
+    }));
+
+    $('calc').addEventListener('submit', async ev => {
+        ev.preventDefault();
+        $('calc-error').hidden = true;
+        const body = { mode, sector: $('sector').value, fuel_type: $('fuel_type').value, grid_factor: num('grid_factor'), production_t: num('production_t') };
+        if (mode === 'activity') {
+            Object.assign(body, { electricity_kwh: num('electricity_kwh'), renewable_share: num('renewable_share'), fuel_gj: num('fuel_gj'),
+                                  raw_material_t: num('raw_material_t'), waste_t: num('waste_t') });
+        } else {
+            Object.assign(body, { capacity_t: num('capacity_t'), operating_hours: num('operating_hours'), temp_c: num('temp_c'),
+                                  age_years: num('age_years'), mgmt_score: num('mgmt_score'), automation: num('automation'),
+                                  effects: { renewable_share: num('fx_renewable'), eff_elec: num('fx_elec'), eff_fuel: num('fx_fuel'), process_opt: num('fx_process') } });
+        }
+        const resp = await fetch('/api/v1/calculate-emission', { method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': document.querySelector('meta[name=csrf-token]').content },
+            body: JSON.stringify(body) });
+        const data = await resp.json();
+        if (!resp.ok) { $('calc-error').textContent = data.error || 'Something went wrong'; $('calc-error').hidden = false; return; }
+        render(data);
+    });
+
+    function render(d) {
+        const e = d.emissions;
+        $('result').hidden = false;
+        $('result-note').textContent = d.mode === 'drivers' ? 'Expected emissions for these operating conditions.' : 'Emissions of the reported activity.';
+        $('r-total').textContent = fmt(e.total / 1000, 1) + ' t';
+        $('r-reg').textContent = fmt(e.regulated / 1000, 1) + ' t';
+        $('r-int').textContent = d.regulated_per_tonne_kg == null ? '\u2014' : fmt(d.regulated_per_tonne_kg / 1000, 2) + ' t/t';
+        $('r-saving-box').hidden = d.reduction_kg === undefined;
+        if (d.reduction_kg !== undefined) $('r-saving').textContent = fmt(d.reduction_kg / 1000, 1) + ' t (' + fmt(d.reduction_pct * 100, 1) + '%)';
+        $('bar').innerHTML = SOURCES.map(([k, , , c]) => e.total ? `<span style="width:${100 * e[k] / e.total}%;background:${c}"></span>` : '').join('');
+        $('legend').innerHTML = SOURCES.map(([k, n, , c]) => `<span><i style="background:${c}"></i>${n}</span>`).join('');
+        $('rows').innerHTML = SOURCES.map(([k, n, s]) =>
+            `<tr><td>${n}</td><td>${s}</td><td>${fmt(e[k])}</td><td>${e.total ? fmt(100 * e[k] / e.total, 1) : 0}%</td></tr>`).join('');
+        const a = d.activity;
+        $('expected').hidden = d.mode !== 'drivers';
+        if (d.mode === 'drivers') $('expected').textContent = `The plant is expected to consume about ${fmt(a.electricity_kwh)} kWh of electricity and ${fmt(a.fuel_gj)} GJ of fuel.`;
+    }
+})();
+</script>
+{% endblock %}

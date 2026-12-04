@@ -1,0 +1,15 @@
+{% macro prov(source) -%}
+{%- if source == "verified" %}<span class="prov prov-verified">Verified</span>
+{%- elif source == "simulated" %}<span class="prov prov-simulated">Simulated</span>
+{%- elif source == "legacy_opening" %}<span class="prov prov-legacy">Legacy opening</span>
+{%- elif source == "retired" %}<span class="prov prov-retired">Retired</span>
+{%- else %}<span class="prov">{{ source }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro ribbon(r) -%}
+<div class="ribbon" role="img" aria-label="Batch {{ r.label }}: {% for s in r.segments %}{{ s.units }} {{ 'retired' if s.kind == 'gone' else ('held by someone else' if s.kind == 'other' else s.kind|replace('_', ' ')) }}{{ ', ' if not loop.last }}{% endfor %}">
+    {%- for s in r.segments %}<i class="{{ {'verified': 'verified', 'simulated': 'simulated', 'legacy_opening': 'legacy', 'gone': 'gone', 'other': 'other'}[s.kind] }}" style="flex: {{ s.units }}" title="{{ s.label }} ({{ s.units }} units)"></i>{% endfor -%}
+</div>
+{%- endmacro %}
+
+{% macro csrf() -%}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{%- endmacro %}

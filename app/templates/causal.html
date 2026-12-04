@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page-header">
+    <h1>Causal AI</h1>
+    <p>Prediction says what goes with what. Causation asks what would have happened otherwise. Here: did adopting renewable electricity lower a plant's emissions intensity, how much, and for whom, and how much does that answer depend on assumptions nobody can test?</p>
+</div>
+
+<div class="explainer"><p><b>What this page is for.</b> A plant that adopts renewable power may already have been cleaner, so comparing adopters with non-adopters overstates the benefit. This page uses methods that try to separate the effect of the change from the plants' existing differences, and shows how much the answer moves if the assumptions are wrong.</p>
+    <p>Treat the result as evidence to weigh, not proof. It depends on the data being complete and on factors that were not measured not driving both the choice and the outcome.</p></div>
+
+{% if not r.available %}
+<div class="data-card"><div class="forecast-message">{{ r.message }}</div></div>
+{% else %}
+
+{% set main = r.estimates | selectattr('method', 'equalto', 'did') | first %}
+{% set aip = (r.estimates | selectattr('method', 'equalto', 'aipw') | list)[1] %}
+<div class="data-card xai-headline xai-normal">
+    <div class="xai-big">Adopters cut emissions intensity by about {{ "%.0f"|format(-main.effect_pct) }}% (difference-in-differences: {{ "%.0f"|format(-main.hi_pct) }}% to {{ "%.0f"|format(-main.lo_pct) }}%)</div>
+    <p class="section-subtitle">{{ r.adopters }} adopting and {{ r.non_adopters }} non-adopting plants. Outcome: {{ r.outcome }}. A naive comparison says
+    {{ "%.0f"|format(-(r.estimates | selectattr('method', 'equalto', 'naive') | first).effect_pct) }}%, which mixes the effect with who chooses to adopt. The methods below remove that mixing under different assumptions; where they agree the answer is robust, where they differ the gap is the price of an assumption.</p>
+    <p class="section-subtitle">Synthetic data: the simulator knows the true effect, and the test suite grades every method against it. On real data no one can.</p>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>1. What does the causal story allow?</h2></div></div>
+    <p class="section-subtitle">A causal graph states who affects whom. From the graph alone, mathematics says what must be adjusted for. Modern, well-managed, large, busy plants adopt more <em>and</em> pollute differently, so they are confounders; scope-2 share is a mediator (the effect works through it) and must NOT be adjusted for.</p>
+    <div class="forecast-grid">
+        <div><span>Valid adjustment set (observed graph)</span><strong>{{ r.dag.adjustment_sets[0] | join(', ') if r.dag.adjustment_sets else 'none' }}</strong></div>
+        <div><span>If a hidden skill variable also drives adoption</span><strong>{{ 'no valid set exists' if not r.dag.hidden_adjustment_sets else r.dag.hidden_adjustment_sets[0] | join(', ') }}</strong></div>
+        <div><span>Mediators (never adjust)</span><strong>{{ r.dag.mediators | join(', ') }}</strong></div>
+    </div>
+    <div class="calc-grid">
+        <div>{{ r.dag.svg | safe }}<p class="section-subtitle">The graph this study assumes. Arrows are claims; the data cannot confirm them.</p></div>
+        <div>{{ r.dag.svg_hidden | safe }}<p class="section-subtitle">The same graph with an unobserved confounder (dashed). Nothing measured can block that path, so regression, matching, IPW and AIPW can all be wrong, and only designs that difference out fixed traits (below) can help.</p></div>
+    </div>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>2. Estimates, and what each one assumes</h2></div></div>
+    <table class="data-table">
+        <thead><tr><th>Method</th><th>Adjusts for</th><th>Effect on intensity</th><th>95% interval</th><th>Needs</th></tr></thead>
+        <tbody>
+        {% for e in r.estimates %}
+        <tr><td>{{ e.method }}{% if e.note %}<br><small>{{ e.note }}</small>{% endif %}</td><td>{{ e.covariates }}</td>
+            <td><strong>{{ "%.1f"|format(e.effect_pct) }}%</strong></td>
+            <td>{{ "%.1f"|format(e.lo_pct) }}% &ndash; {{ "%.1f"|format(e.hi_pct) }}%</td><td><small>{{ e.assumption }}</small></td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% set lo = -45 %}{% set hi = 5 %}
+    <svg viewBox="0 0 760 {{ 40 + r.estimates | length * 22 }}" class="causal-forest" role="img" aria-label="forest plot of estimates">
+        {% set span = hi - lo %}
+        <line x1="{{ 80 + (0 - lo) / span * 640 }}" y1="10" x2="{{ 80 + (0 - lo) / span * 640 }}" y2="{{ 14 + r.estimates | length * 22 }}" stroke="#888" stroke-dasharray="3 3"/>
+        {% for tick in [-40, -30, -20, -10, 0] %}<text x="{{ 80 + (tick - lo) / span * 640 }}" y="{{ 26 + r.estimates | length * 22 }}" font-size="10" text-anchor="middle" fill="#666">{{ tick }}%</text>{% endfor %}
+        {% for e in r.estimates %}
+        {% set y = 22 + loop.index0 * 22 %}
+        <text x="76" y="{{ y + 4 }}" font-size="10" text-anchor="end">{{ e.method }}{{ ' +' if 'pre-period' in e.covariates }}</text>
+        <line x1="{{ 80 + ([e.lo_pct, lo]|max - lo) / span * 640 }}" y1="{{ y }}" x2="{{ 80 + ([e.hi_pct, hi]|min - lo) / span * 640 }}" y2="{{ y }}" stroke="#2c3e50" stroke-width="2"/>
+        <circle cx="{{ 80 + ([[e.effect_pct, lo]|max, hi]|min - lo) / span * 640 }}" cy="{{ y }}" r="4" fill="{{ '#c0392b' if e.method == 'naive' else '#2c7a4b' }}"/>
+        {% endfor %}
+    </svg>
+    <p class="section-subtitle">Left of the dashed line is a reduction. Matching has wide intervals because it throws information away (each adopter is compared with one neighbour). &ldquo;+&rdquo; = also adjusted for the plant's own pre-adoption intensity, a proxy for traits no one recorded.</p>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>3. Do the comparison groups look alike?</h2></div></div>
+    <p class="section-subtitle">Standardised mean difference between adopters and non-adopters (|value| under 0.1 is usually called balanced). Reweighting by the propensity score should pull every bar toward zero.</p>
+    <table class="data-table"><thead><tr><th>Covariate</th><th>Before</th><th>After weighting</th></tr></thead><tbody>
+    {% for n in r.balance.names %}
+    <tr><td>{{ n }}</td><td>{{ "%+.2f"|format(r.balance.before[loop.index0]) }}</td><td>{{ "%+.2f"|format(r.balance.after_ipw[loop.index0]) }}</td></tr>
+    {% endfor %}</tbody></table>
+    <div class="forecast-grid">
+        <div><span>Adopters outside the non-adopters' propensity range</span><strong>{{ "%.0f"|format(100 * r.overlap.adopters_outside_control_range) }}%</strong></div>
+        <div><span>Effective non-adopters after weighting</span><strong>{{ "%.0f"|format(r.overlap.ess_controls) }} of {{ r.non_adopters }}</strong></div>
+    </div>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>4. Difference-in-differences: before and after, against plants that never adopted</h2></div></div>
+    <canvas id="es" height="110"></canvas>
+    <p class="section-subtitle">Event study: change in intensity relative to never-adopters, by months since adoption. Flat before month 0 and a step down after is what a real, parallel-trends-respecting effect looks like. A slope before adoption means adopters were already improving.</p>
+    <div class="forecast-grid">
+        <div><span>Placebo (months -12 to -7)</span><strong>{{ "%+.1f"|format(100 * r.did.placebo) }}% [{{ "%+.1f"|format(100 * r.did.placebo_lo) }}, {{ "%+.1f"|format(100 * r.did.placebo_hi) }}]</strong></div>
+        <div><span>Pre-adoption slope per year</span><strong>{{ "%+.2f"|format(1200 * r.did.slope_per_month) }}% [{{ "%+.2f"|format(1200 * r.did.slope_lo) }}, {{ "%+.2f"|format(1200 * r.did.slope_hi) }}]</strong></div>
+        <div><span>Parallel trends</span><strong>{{ 'not rejected' if r.did.parallel_trends_ok else 'REJECTED: use the adjusted estimate with care' }}</strong></div>
+    </div>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>5. How wrong could it be?</h2></div></div>
+    <p>E-value <strong>{{ "%.2f"|format(r.e_value.point) }}</strong>{% if r.e_value.ci_bound %} (interval bound {{ "%.2f"|format(r.e_value.ci_bound) }}){% endif %}:
+    an unmeasured confounder would have to be associated with both adoption and intensity by a risk ratio of at least this much, beyond everything measured, to explain the effect away. It is a yardstick for judging plausibility, not a test.</p>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>6. Who benefits most?</h2></div></div>
+    <p class="section-subtitle">Cross-fitted doubly robust learner. Calibration slope {{ "%.2f"|format(r.hte.calibration.slope) }} &plusmn; {{ "%.2f"|format(r.hte.calibration.slope_se) }}:
+    {% if r.hte.heterogeneity_detected %}predicted differences between plants are real (a slope of 1 would mean perfectly calibrated).{% else %}no detectable heterogeneity; treat the ranking below as noise.{% endif %}</p>
+    <table class="data-table"><thead><tr><th>Effect modifier</th><th>Share of explained variation</th></tr></thead><tbody>
+    {% for k, v in r.hte.importance.items() | sort(attribute=1, reverse=True) %}<tr><td>{{ k }}</td><td>{{ "%.0f"|format(100 * v) }}%</td></tr>{% endfor %}</tbody></table>
+    {% set ad = r.hte.adopters | sort(attribute='tau_pct') %}
+    <table class="data-table"><thead><tr><th>Adopter (est_id)</th><th>Estimated effect</th><th>Electricity share of emissions</th><th>Grid factor</th></tr></thead><tbody>
+    {% for a in ad[:5] + ad[-5:] %}<tr><td>{{ a.est_id }}</td><td>{{ "%.1f"|format(a.tau_pct) }}%</td><td>{{ "%.0f"|format(100 * a.elec_share) }}%</td><td>{{ "%.2f"|format(a.grid_factor) }}</td></tr>{% endfor %}</tbody></table>
+    <p class="section-subtitle">Five largest and five smallest estimated effects. Renewable adoption only changes electricity emissions, so plants where electricity is a bigger share of the total should gain most; the learner finds this from data alone.</p>
+</div>
+
+<script src="/static/vendor/chart.umd.js"></script>
+<script>
+(function () {
+    var ev = {{ r.did.event_time | tojson }}, att = {{ r.did.att | tojson }};
+    new Chart(document.getElementById('es'), {
+        type: 'line',
+        data: {labels: ev, datasets: [{label: 'effect vs never-adopters (log intensity)', data: att, borderColor: '#2c7a4b', backgroundColor: 'rgba(44,122,75,.15)', tension: 0.15, pointRadius: 2}]},
+        options: {plugins: {legend: {display: false}}, scales: {x: {title: {display: true, text: 'months since adoption'}}, y: {title: {display: true, text: 'log intensity change'}}}}
+    });
+})();
+</script>
+{% endif %}
+{% endblock %}

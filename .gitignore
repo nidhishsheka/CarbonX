@@ -1,0 +1,12 @@
+.DS_Store
+__pycache__/
+*.pyc
+.env
+venv/
+.venv/
+app/ml/artifacts/
+*.db
+*.db.building
+*.db-wal
+*.db-shm
+backups/

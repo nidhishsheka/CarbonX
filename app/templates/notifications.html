@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+    <h1>Notifications</h1>
+    <p>Trades involving you, risk-band changes, limit breaches and (for administrators) ledger failures. They are produced by an event bus, so they arrive a moment after the change that caused them.</p>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>Inbox</h2></div>
+        <form method="POST" action="/notifications/read"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Mark all read</button></form></div>
+    <table class="data-table"><thead><tr><th>When</th><th>What</th><th></th></tr></thead><tbody>
+    {% for n in items %}<tr><td>{{ n.created_at }}</td><td>{% if not n.read_at %}<strong>{% endif %}{{ n.title }}{% if not n.read_at %}</strong>{% endif %}<br><span class="section-subtitle">{{ n.body }}</span></td>
+        <td>{% if not n.read_at %}<form method="POST" action="/notifications/read"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ n.notification_id }}"><button type="submit">Read</button></form>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="3">Nothing yet.</td></tr>{% endfor %}
+    </tbody></table>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>What you want to hear about</h2></div></div>
+    <form method="POST" action="/notifications/prefs">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% for kind, on in prefs.items() %}<label style="display:block"><input type="checkbox" name="pref_{{ kind }}" {{ 'checked' if on }}> {{ kind }}</label>{% endfor %}
+        <p><button type="submit">Save</button></p>
+    </form>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>Recent platform events{{ '' if current_user.role == 'admin' else ' for you' }}</h2></div></div>
+    <table class="data-table"><thead><tr><th>#</th><th>Type</th><th>Details</th></tr></thead><tbody>
+    {% for e in feed %}<tr><td>{{ e.event_id }}</td><td>{{ e.type }}</td><td><code>{{ e.payload | tojson }}</code></td></tr>
+    {% else %}<tr><td colspan="3">No events.</td></tr>{% endfor %}
+    </tbody></table>
+</div>
+{% endblock %}

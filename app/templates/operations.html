@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page-header">
+    <h1>Operations</h1>
+    <p>Production, energy and materials by month. Emissions are always <em>computed</em> from these numbers by the accounting engine, never typed in.</p>
+</div>
+
+<div class="explainer"><p><b>When to use this page.</b> Describe the plant once (capacity, fuel, grid factor), then record each month: production, hours, electricity, fuel, materials and waste. This monthly record drives the forecasts, the digital twin, benchmarking and risk score.</p>
+    <p>For a single yearly total of one fuel or energy source, use <a href="/add_activity">Record activity</a> instead.</p></div>
+
+{% if choices %}
+<form method="GET" class="inline-form">
+    <label for="est_id">Establishment</label>
+    <select id="est_id" name="est_id" onchange="this.form.submit()">
+        {% for c in choices %}<option value="{{ c.est_id }}" {{ 'selected' if est and c.est_id == est.est_id }}>{{ c.est_name }}</option>{% endfor %}
+    </select>
+</form>
+{% endif %}
+
+{% if not est %}
+<div class="data-card"><p class="section-subtitle">No establishment to show. {% if not choices %}Register your establishment first (Home &rarr; Add establishment), or ask an admin to link your account.{% endif %}</p></div>
+{% else %}
+
+<div class="data-card">
+    <div class="card-header"><div><h2>{{ est.est_name }}</h2><p>{{ sector.label }} &middot; plant profile</p></div></div>
+    <form action="/operations/profile" method="POST" class="calc-grid">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="est_id" value="{{ est.est_id }}">
+        <div class="form-group"><label for="f-capacity-t-1">Capacity (t / month)</label><input name="capacity_t" type="number" step="any" min="1" required value="{{ profile.capacity_t if profile }}" id="f-capacity-t-1"></div>
+        <div class="form-group"><label for="f-commissioned-year-2">Commissioned (year)</label><input name="commissioned_year" type="number" min="1900" max="2100" required value="{{ profile.commissioned_year if profile }}" id="f-commissioned-year-2"></div>
+        <div class="form-group"><label for="f-fuel-type-3">Fuel</label>
+            <select name="fuel_type" id="f-fuel-type-3">{% for f in fuels %}<option value="{{ f }}" {{ 'selected' if profile and profile.fuel_type == f }}>{{ f.replace('_', ' ') }}</option>{% endfor %}</select></div>
+        <div class="form-group"><label for="f-grid-factor-4">Grid factor (kg/kWh)</label><input name="grid_factor" type="number" step="any" min="0" value="{{ profile.grid_factor if profile else 0.82 }}" id="f-grid-factor-4"></div>
+        <div class="form-group"><label for="f-mgmt-score-5">Management score (0&ndash;1)</label><input name="mgmt_score" type="number" step="any" min="0" max="1" value="{{ profile.mgmt_score if profile else 0.5 }}" id="f-mgmt-score-5"></div>
+        <div class="form-group"><label for="f-automation-level-6">Automation (0&ndash;1)</label><input name="automation_level" type="number" step="any" min="0" max="1" value="{{ profile.automation_level if profile else 0.3 }}" id="f-automation-level-6"></div>
+        <div class="form-group"><button type="submit" class="secondary-button">{{ 'Update profile' if profile else 'Save profile' }}</button></div>
+    </form>
+</div>
+
+{% if profile %}
+{% if chart %}
+<div class="data-card">
+    <div class="card-header"><div><h2>Emissions by source</h2><p>Tonnes CO&#8322;e per month, computed from the recorded activity.</p></div></div>
+    <div class="chart-container"><canvas id="opsChart"></canvas></div>
+</div>
+{% endif %}
+
+<div class="data-card">
+    <div class="card-header"><div><h2>Record a month</h2></div></div>
+    <form action="/operations/period" method="POST" class="calc-grid">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="est_id" value="{{ est.est_id }}">
+        <div class="form-group"><label for="f-period">Period (YYYY-MM)</label><input id="f-period" name="period" required placeholder="2026-03" pattern="\d{4}-(0[1-9]|1[0-2])"></div>
+        <div class="form-group"><label for="f-production-t-7">Production (t)</label><input name="production_t" type="number" step="any" min="0" required id="f-production-t-7"></div>
+        <div class="form-group"><label for="f-operating-hours-8">Operating hours</label><input name="operating_hours" type="number" step="any" min="0" max="744" required id="f-operating-hours-8"></div>
+        <div class="form-group"><label for="f-electricity-kwh-9">Electricity (kWh)</label><input name="electricity_kwh" type="number" step="any" min="0" required id="f-electricity-kwh-9"></div>
+        <div class="form-group"><label for="f-renewable-share-10">Renewable share (0&ndash;1)</label><input name="renewable_share" type="number" step="any" min="0" max="1" value="0" id="f-renewable-share-10"></div>
+        <div class="form-group"><label for="f-fuel-gj-11">Fuel (GJ)</label><input name="fuel_gj" type="number" step="any" min="0" required id="f-fuel-gj-11"></div>
+        <div class="form-group"><label for="f-raw-material-t-12">Raw material (t)</label><input name="raw_material_t" type="number" step="any" min="0" value="0" id="f-raw-material-t-12"></div>
+        <div class="form-group"><label for="f-waste-t-13">Waste (t)</label><input name="waste_t" type="number" step="any" min="0" value="0" id="f-waste-t-13"></div>
+        <div class="form-group"><label for="f-avg-temp-c-14">Avg temperature (&deg;C)</label><input name="avg_temp_c" type="number" step="any" id="f-avg-temp-c-14"></div>
+        <div class="form-group"><label for="f-planned-production-t-15">Planned production (t)</label><input name="planned_production_t" type="number" step="any" min="0" id="f-planned-production-t-15"></div>
+        <div class="form-group"><label><input name="maintenance_flag" type="checkbox" value="1"> Planned maintenance month</label></div>
+        <div class="form-group"><button type="submit" class="primary-button">Record month</button></div>
+    </form>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>History</h2></div></div>
+    {% if periods %}
+    <div class="table-container"><table>
+        <thead><tr><th>Period</th><th>Production</th><th>Utilisation</th><th>Electricity</th><th>Fuel</th><th>Regulated (t CO&#8322;e)</th><th>Total (t CO&#8322;e)</th></tr></thead>
+        <tbody>
+        {% for p in periods %}
+        <tr><td>{{ p.period }}{% if p.maintenance_flag %} <small>(maintenance)</small>{% endif %}</td>
+            <td>{{ "{:,.0f}".format(p.production_t) }} t</td><td>{{ "%.0f"|format(p.utilization * 100) }}%</td>
+            <td>{{ "{:,.0f}".format(p.electricity_kwh) }} kWh{% if p.renewable_share %} <small>({{ "%.0f"|format(p.renewable_share * 100) }}% renewable)</small>{% endif %}</td>
+            <td>{{ "{:,.0f}".format(p.fuel_gj) }} GJ</td>
+            <td>{{ "{:,.1f}".format(p.emissions.regulated / 1000) }}</td><td>{{ "{:,.1f}".format(p.emissions.total / 1000) }}</td></tr>
+        {% endfor %}
+        </tbody>
+    </table></div>
+    {% else %}<p class="section-subtitle">No months recorded yet.</p>{% endif %}
+</div>
+{% endif %}
+
+{% if chart %}
+<script src="/static/vendor/chart.umd.js"></script>
+<script>
+(function () {
+    const d = {{ chart|tojson }};
+    const series = [['electricity_kg', 'Electricity', '#2a9d8f'], ['fuel_kg', 'Fuel', '#e76f51'], ['process_kg', 'Process', '#e9a23b'],
+                    ['material_kg', 'Raw materials', '#577590'], ['waste_kg', 'Waste', '#9aa5b1']];
+    new Chart(document.getElementById('opsChart'), {
+        type: 'bar',
+        data: { labels: d.map(r => r.period), datasets: series.map(([k, n, c]) => ({ label: n, data: d.map(r => r[k]), backgroundColor: c })) },
+        options: { responsive: true, maintainAspectRatio: false, scales: { x: { stacked: true }, y: { stacked: true, title: { display: true, text: 't CO2e' } } } }
+    });
+})();
+</script>
+{% endif %}
+{% endif %}
+
+{% endblock %}

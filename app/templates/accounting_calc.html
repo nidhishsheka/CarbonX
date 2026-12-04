@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf %}
+{% block title %}Record {{ c.calc_id }}{% endblock %}
+{% block content %}
+<p class="small"><a href="/accounting{{ '?est_id=%d' % c.est_id if admin }}">Back to the review queue</a></p>
+<div class="page-header">
+    <h1>{{ c.item }}, {{ c.period }}</h1>
+    <p>{{ est_name }}. <b>{{ '{:,.1f}'.format(c.kg_co2e) }} kg CO2e</b> (scope {{ c.scope }}). <span class="state state-{{ state }}">{{ label }}</span>
+        {% if flagged %}<span class="state state-changed">Unusually high</span>{% endif %}</p>
+</div>
+
+<section class="sheet" aria-labelledby="h-how">
+    <div class="card-header"><h2 id="h-how">How it was calculated</h2></div>
+    <div class="table-container"><table><tbody>
+        <tr><th>Quantity</th><td>{{ c.quantity }} {{ c.unit }}</td><th>Factor</th><td>{{ c.factor_value }} (<code>{{ c.factor_ref }}</code>)</td></tr>
+        <tr><th>Pipeline</th><td>{{ c.origin }}</td><th>Methodology</th><td>{{ c.methodology }}</td></tr>
+        <tr><th>Data</th><td>{% if c.provenance == "simulated" %}<span class="prov prov-simulated">Simulated</span>{% else %}{{ c.provenance|capitalize }}{% endif %}</td><th>Input fingerprint</th><td><span class="hash">{{ c.input_hash[:24] }}…</span></td></tr>
+    </tbody></table></div>
+    {% if c.provenance == "simulated" %}<div class="notice">This figure comes from a simulator. It can be reviewed here to try the process, but credits issued from simulated data are labelled simulated.</div>{% endif %}
+</section>
+
+<section class="sheet" aria-labelledby="h-ev">
+    <div class="card-header"><h2 id="h-ev">Evidence</h2><p>Documents that back this figure. Each one is recorded by its fingerprint; if the company uploaded the file, you can open it here. Files are checked against their fingerprint every time they are opened.</p></div>
+    {% if evidence %}
+    <div class="table-container"><table><thead><tr><th>What</th><th>Fingerprint (SHA-256)</th><th>Attached by</th><th>When</th></tr></thead><tbody>
+    {% for e in evidence %}<tr><td>{{ e.description }}{% if e.file_name %}<br><a href="/accounting/evidence/{{ e.evidence_id }}/file">Download {{ e.file_name }}</a> <span class="small muted">({{ '%.0f'|format(e.file_size / 1024) }} KB)</span>{% else %}<br><span class="small muted">Fingerprint only: ask the company for the file.</span>{% endif %}</td><td><span class="hash">{{ e.sha256[:20] }}…</span></td><td>{{ e.attached_by }}</td><td>{{ e.attached_at }}</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% else %}<div class="empty-state"><h3>No evidence yet</h3><p>A figure can't be verified until at least one document is attached.</p></div>{% endif %}
+    {% if evidence %}
+    <div data-hashes='{{ known|tojson }}' style="margin-top:var(--s-5)">
+        <h3>Check a document you were sent</h3>
+        <p class="small muted">Documents are not stored here, only their fingerprints. To confirm that the file a company sent you is the one on record, choose it below. It is fingerprinted in your browser and compared with the evidence above.</p>
+        <label for="chk-file">File to check</label><input id="chk-file" type="file" data-check>
+        <p data-check-result class="small muted" role="status"></p>
+    </div>
+    {% endif %}
+    <form method="post" action="/accounting/{{ c.calc_id }}/evidence" style="margin-top:var(--s-5)">{{ csrf() }}
+        <input type="hidden" name="sha256"><input type="hidden" name="filename">
+        <div class="form-row">
+            <div class="form-group"><label for="e-desc">What it is</label><input id="e-desc" name="description" type="text" maxlength="300" placeholder="For example: March electricity invoice" required></div>
+            <div class="form-group"><label for="e-file">Document</label><input id="e-file" type="file" data-fingerprint></div>
+        </div>
+        <p class="small muted" data-fingerprint-status>Choose a file to fingerprint it in your browser. It is not uploaded.</p>
+        <details><summary>Or paste a SHA-256 instead</summary>
+            <div class="form-group"><label for="e-hash">SHA-256 (64 hex characters)</label><input id="e-hash" type="text" pattern="[0-9a-fA-F]{64}" data-mirror="sha256"></div></details>
+        <button type="submit">Attach evidence</button>
+    </form>
+    <form method="post" action="/accounting/{{ c.calc_id }}/evidence-file" enctype="multipart/form-data" style="margin-top:var(--s-5)">{{ csrf() }}
+        <h3>Or upload the document</h3>
+        <p class="small muted">PDF, PNG, JPEG, text/CSV, Word or Excel, up to 5 MB. It is fingerprinted on the server and kept so a reviewer can open it.</p>
+        <div class="form-row">
+            <div class="form-group"><label for="u-desc">What it is</label><input id="u-desc" name="description" type="text" maxlength="300" placeholder="For example: March electricity invoice"></div>
+            <div class="form-group"><label for="u-file">Document</label><input id="u-file" name="document" type="file" required accept=".pdf,.png,.jpg,.jpeg,.txt,.csv,.docx,.xlsx"></div>
+        </div>
+        <button type="submit">Upload and attach</button>
+    </form>
+</section>
+
+<section class="sheet" aria-labelledby="h-rev">
+    <div class="card-header"><h2 id="h-rev">Review</h2></div>
+    {% if reviews %}
+    <div class="table-container"><table><thead><tr><th>Decision</th><th>By</th><th>Note</th><th>When</th><th>Still current</th></tr></thead><tbody>
+    {% for r in reviews %}<tr><td>{{ r.decision|capitalize }}</td><td>{{ r.reviewer }}</td><td>{{ r.note or "" }}</td><td>{{ r.reviewed_at }}</td><td>{{ "Yes" if r.input_hash == c.input_hash else "No: the figure changed" }}</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% else %}<p class="muted">Not reviewed yet.</p>{% endif %}
+
+    {% if admin %}
+    <h3 style="margin-top:var(--s-5)">Decide</h3>
+    <ul class="checks">
+        <li class="{{ 'ok' if evidence else 'no' }}">{{ "Evidence attached" if evidence else "Needs at least one piece of evidence" }}</li>
+        <li class="{{ 'no' if me in suppliers else 'ok' }}">{{ "You attached evidence for this figure, so someone else must review it" if me in suppliers else "You did not supply the evidence, so you can review it" }}</li>
+        {% if flagged %}<li class="no">This figure is far above the establishment's own history: a note explaining why it is right is required</li>{% endif %}
+    </ul>
+    <form method="post" action="/accounting/{{ c.calc_id }}/review">{{ csrf() }}
+        <div class="form-group"><label for="r-note">Note{{ " (required for a rejection or an unusually high figure)" }}</label><input id="r-note" name="note" type="text" maxlength="500"></div>
+        <div class="form-actions"><button name="decision" value="verified">Verify</button><button name="decision" value="rejected" class="secondary">Reject</button></div>
+    </form>
+    {% endif %}
+</section>
+{% endblock %}

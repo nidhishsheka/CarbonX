@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf %}
+{% block title %}Compliance {{ year }}{% endblock %}
+{% macro pill(s) %}<span class="state state-{{ s }}">{{ labels[s] }}</span>{% endmacro %}
+{% block content %}
+<div class="page-header">
+    <h1>Carbon neutrality, {{ year }}</h1>
+    <p>Every company must end the year carbon neutral. Emissions above the year's allowance are covered by surrendering credits, bought on the market if you don't hold enough. A surplus is kept: credits never expire, so what you don't need carries into next year.</p>
+</div>
+
+<form class="inline-form" method="get" action="/compliance">
+    <label for="y" class="visually-hidden">Year</label>
+    <select id="y" name="year" onchange="this.form.submit()">{% for y in years %}<option value="{{ y }}" {{ "selected" if y == year }}>{{ y }}</option>{% endfor %}</select>
+    <noscript><button type="submit">Show</button></noscript>
+</form>
+
+{% if admin %}
+<section class="sheet" aria-labelledby="h-all">
+    <div class="card-header"><h2 id="h-all">All establishments</h2>
+        <p>Surrender deadline {{ deadline }}. {% for s, n in counts.items() %}{{ pill(s) }} <b>{{ n }}</b> {% endfor %}</p></div>
+    {% if rows %}
+    <div class="table-container"><table>
+        <caption class="visually-hidden">Compliance status of every establishment for {{ year }}</caption>
+        <thead><tr><th>Establishment</th><th class="num">Emissions t</th><th class="num">Allowance t</th><th class="num">Owed</th><th class="num">Surrendered</th><th class="num">Still owed</th><th class="num">Holds</th><th>Status</th></tr></thead>
+        <tbody>{% for r in rows %}<tr><td>{{ r.est_name }}</td><td class="num">{{ '{:,.1f}'.format(r.emissions_kg / 1000) }}</td><td class="num">{{ '{:,.1f}'.format(r.allowance_kg / 1000) }}</td>
+            <td class="num">{{ r.obligation_t }}</td><td class="num">{{ r.surrendered_t }}</td><td class="num">{{ r.remaining_t }}</td><td class="num">{{ r.free_t }}</td><td>{{ pill(r.status) }}{% if r.verified_share < 1 and r.records %} <span class="small muted">{{ '%d'|format(r.verified_share * 100) }}% verified</span>{% endif %}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% endif %}
+    <h3 style="margin-top:var(--s-5)">Close {{ year }}</h3>
+    {% if can_close %}
+    <p>Closing writes a final statement for every establishment, which can't be changed afterwards, and notifies each company. Anyone with credits still owed is recorded as not compliant. {{ open_n }} establishment{{ "" if open_n == 1 else "s" }} still open.</p>
+    <form method="post" action="/compliance/close">{{ csrf() }}<input type="hidden" name="year" value="{{ year }}"><button type="submit" class="danger" {{ "disabled" if not open_n }}>Close {{ year }}</button></form>
+    {% else %}<p class="muted">{{ year }} can be closed after {{ deadline }}.</p>{% endif %}
+</section>
+
+{% if penalties %}
+<section class="sheet" aria-labelledby="h-pen"><div class="card-header"><h2 id="h-pen">Penalties</h2></div>
+    <p class="small muted">A company that closes a year short owes the missing credits and a fee. Until both are cleared it cannot offer credits for sale. Record the fee once it has been collected (or waived, with a note).</p>
+    <div class="table-container"><table><thead><tr><th>Establishment</th><th>Year</th><th class="num">Credits to make good</th><th class="num">Fee</th><th>Credits</th><th>Fee</th></tr></thead><tbody>
+    {% for x in penalties %}<tr><td>{{ x.est_name }}</td><td>{{ x.year }}</td><td class="num">{{ x.shortfall_t }}</td><td class="num">{{ '{:,.2f}'.format(x.fee) }}</td>
+      <td>{% if x.made_good %}<span class="state state-compliant">Surrendered</span>{% else %}<span class="state state-non_compliant">Outstanding</span>{% endif %}</td>
+      <td>{% if x.fee_paid %}<span class="state state-compliant">Cleared</span>{% if x.fee_note %} <span class="small muted">{{ x.fee_note }}</span>{% endif %}{% else %}
+        <form method="post" action="/compliance/fee" class="inline">{{ csrf() }}<input type="hidden" name="penalty_id" value="{{ x.penalty_id }}"><input type="hidden" name="year" value="{{ year }}"><input name="note" maxlength="200" placeholder="Reference or reason" aria-label="Note"><button type="submit">Record fee cleared</button></form>{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div></section>
+{% endif %}
+
+{% elif p is none %}
+<div class="empty-state"><h3>No company linked yet</h3><p>Register your establishment to track your yearly obligation. <a href="/add_establishment">Register it</a>.</p></div>
+
+{% else %}
+<section class="sheet" aria-labelledby="h-st">
+    <div class="card-header"><h2 id="h-st">Your position {{ pill(p.status) }}</h2>
+        <p>{% if p.status == "no_baseline" %}Your establishment has no baseline, so no allowance can be calculated.
+           {% elif p.status in ("no_data", "no_report") %}No emission figures are recorded for {{ year }}. A year with no figures is not neutral: record your <a href="/add_activity">activities</a> or <a href="/operations">operations</a>.
+           {% elif p.surplus_t and p.obligation_t == 0 %}You emitted {{ p.surplus_t }} t less than your allowance. Nothing to surrender; the surplus can be issued as credits and sold or kept.
+           {% elif p.remaining_t == 0 %}Your {{ year }} obligation of {{ p.obligation_t }} credits is covered. You are carbon neutral for the year.
+           {% else %}You emitted more than your allowance. <b>{{ p.remaining_t }} credits</b> still need to be surrendered by <b>{{ p.deadline_label }}</b> ({{ p.days_left }} day{{ "" if p.days_left == 1 else "s" }} {{ "left" if p.days_left >= 0 else "ago" }}).{% endif %}</p></div>
+    <div class="table-container"><table><tbody>
+        <tr><th>Emissions recorded</th><td>{{ '{:,.1f}'.format(p.emissions_kg / 1000) }} t</td><th>Annual allowance</th><td>{{ '{:,.1f}'.format(p.allowance_kg / 1000) }} t</td></tr>
+        <tr><th>Credits owed</th><td>{{ p.obligation_t }}</td><th>Already surrendered</th><td>{{ p.surrendered_t }}</td></tr>
+        <tr><th>Still to surrender</th><td><b>{{ p.remaining_t }}</b></td><th>Credits you hold, free</th><td>{{ p.free_t }}</td></tr>
+        <tr><th>Evidence</th><td colspan="3">{{ '%d'|format(p.verified_share * 100) }}% of the emissions are verified.{% if p.unverified_kg %} <a href="/accounting?year={{ year }}">Review the rest</a>: unverified figures still count against you.{% endif %}</td></tr>
+    </tbody></table></div>
+
+    {% if not p.closed and p.remaining_t > 0 %}
+    <h3 style="margin-top:var(--s-5)">Cover the deficit</h3>
+    {% if p.to_buy_t > 0 %}<div class="notice">You hold {{ p.free_t }} free credits and still owe {{ p.remaining_t }}, so you need <b>{{ p.to_buy_t }} more</b>.</div>
+    {% if plan and plan.steps %}
+    <h4 style="margin-top:var(--s-4)">Cheapest way to cover it</h4>
+    <div class="table-container"><table><caption class="visually-hidden">Offers that would cover the shortfall, cheapest first</caption>
+        <thead><tr><th>From</th><th>Offer</th><th class="num">Credits</th><th class="num">Price each</th><th class="num">Cost</th></tr></thead>
+        <tbody>{% for s in plan.steps %}<tr><td>{{ s.seller }}</td><td>{{ "Fixed-price listing" if s.kind == "listing" else "Falling-price auction (price now)" }}</td><td class="num">{{ s.quantity }}</td><td class="num">{{ '{:,.2f}'.format(s.price) }}</td><td class="num">{{ '{:,.2f}'.format(s.cost) }}</td></tr>{% endfor %}</tbody>
+        <tfoot><tr><th colspan="2">Total</th><th class="num">{{ plan.covered_t }}</th><th class="num">{{ '{:,.2f}'.format(plan.avg_price) }} avg</th><th class="num">{{ '{:,.2f}'.format(plan.total_cost) }}</th></tr></tfoot></table></div>
+    {% if plan.uncovered_t %}<p class="small muted">The market only has {{ plan.covered_t }} of the {{ plan.to_buy_t }} credits you need right now. {{ plan.uncovered_t }} would remain uncovered; try again later or <a href="/trade">place a bid</a>.</p>{% endif %}
+    <form method="post" action="/compliance/cover" style="margin-top:var(--s-4)">{{ csrf() }}<input type="hidden" name="year" value="{{ year }}">
+        <button type="submit">Buy {{ plan.covered_t }} credits and surrender them</button>
+        <span class="hint">Prices on a falling-price auction can drop before you confirm, and the purchase uses the price at that moment. Surrender is final.</span></form>
+    {% else %}<p class="small muted">Nothing is for sale right now. Check the <a href="/trade">marketplace</a> later, or place a bid there.</p>{% endif %}
+    {% endif %}
+    {% if p.free_t > 0 %}
+    <h4 style="margin-top:var(--s-5)">{{ "Or surrender only what you already hold" if plan and plan.steps else "Surrender credits you hold" }}</h4>
+    <form method="post" action="/compliance/surrender">{{ csrf() }}<input type="hidden" name="year" value="{{ year }}">
+        <div class="form-row"><div class="form-group"><label for="s-q">Credits to surrender</label>
+            <input id="s-q" name="quantity" type="number" min="1" max="{{ [p.remaining_t, p.free_t]|min }}" step="1" value="{{ [p.remaining_t, p.free_t]|min }}" required>
+            <span class="hint">Whole tonnes. Surrendered credits are retired for good and count against {{ year }}.</span></div></div>
+        <button type="submit">Surrender credits</button>
+    </form>{% endif %}
+    {% endif %}
+
+    {% if not p.closed and p.unissued_surplus_t > 0 %}
+    <div class="notice" style="margin-top:var(--s-4)">You have {{ p.unissued_surplus_t }} t of unissued surplus for {{ year }}. <a href="/credits?vintage={{ year }}">Request it as credits</a> to sell or carry forward.</div>
+    {% endif %}
+    {% if p.closed %}{% set s = p.statement %}
+    <div class="notice {{ 'ok' if s.status == 'compliant' else 'bad' }}" style="margin-top:var(--s-4)"><b>{{ year }} is closed.</b> {{ labels[s.status] }}.
+        {% if s.status == "compliant" %}{{ s.carried_forward_t }} credits carry forward into {{ year + 1 }}.{% elif s.unmet_t %}{{ s.unmet_t }} credits of the obligation were not covered.{% endif %}
+        {% if p.changed_since_close %}Emission figures for {{ year }} have changed since it was closed; the statement was not updated.{% endif %}</div>
+    {% endif %}
+</section>
+
+{% if my_penalties %}
+<section class="sheet" aria-labelledby="h-pen"><div class="card-header"><h2 id="h-pen">Penalties</h2></div>
+    {% for x in my_penalties if x.status == "open" %}<div class="notice bad" role="alert"><b>Selling is suspended.</b> {{ x.year }} closed {{ x.shortfall_t }} credits short. To lift the suspension, surrender {{ x.shortfall_t }} credits and clear the fee of {{ '{:,.2f}'.format(x.fee) }}. You can still buy credits.</div>{% endfor %}
+    <div class="table-container"><table><thead><tr><th>Year</th><th class="num">Credits to make good</th><th class="num">Fee ({{ '{:,.2f}'.format(my_penalties[0].rate) }} per credit)</th><th>Credits</th><th>Fee</th></tr></thead><tbody>
+    {% for x in my_penalties %}<tr><td>{{ x.year }}</td><td class="num">{{ x.shortfall_t }}</td><td class="num">{{ '{:,.2f}'.format(x.fee) }}</td>
+      <td>{% if x.made_good %}Surrendered{% else %}<form method="post" action="/compliance/makegood" class="inline">{{ csrf() }}<input type="hidden" name="penalty_id" value="{{ x.penalty_id }}"><input type="hidden" name="year" value="{{ year }}"><button type="submit">Surrender {{ x.shortfall_t }} credits</button></form>{% endif %}</td>
+      <td>{% if x.fee_paid %}Cleared{% else %}<span class="muted">Waiting for the administrator to record payment</span>{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div></section>
+{% endif %}
+
+{% if history %}
+<section class="sheet" aria-labelledby="h-hist"><div class="card-header"><h2 id="h-hist">Closed years</h2></div>
+    <div class="table-container"><table><thead><tr><th>Year</th><th>Result</th><th class="num">Owed</th><th class="num">Surrendered</th><th class="num">Unmet</th><th class="num">Carried forward</th></tr></thead>
+    <tbody>{% for s in history %}<tr><td><a href="/compliance?year={{ s.year }}">{{ s.year }}</a></td><td>{{ pill(s.status) }}</td><td class="num">{{ s.obligation_t }}</td><td class="num">{{ s.surrendered_t }}</td><td class="num">{{ s.unmet_t }}</td><td class="num">{{ s.carried_forward_t }}</td></tr>{% endfor %}</tbody></table></div></section>
+{% endif %}
+{% endif %}
+{% endblock %}

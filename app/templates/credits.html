@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% from "_macros.html" import prov, ribbon, csrf %}
+{% block title %}Credits{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1>Credits</h1>
+    {% if est %}<p>{{ est_name }}. Every credit is one tonne of CO2e with a serial number that is never reused. The texture on each line says how far it can be trusted.</p>{% endif %}
+</div>
+
+{% if not est %}
+<div class="empty-state"><h3>No establishment yet</h3><p>Credits belong to an establishment. Register one, or ask an administrator to link your account to one.</p></div>
+{% else %}
+
+{% if is_admin and ests %}
+<form class="inline-form" method="get" action="/credits">
+    <label for="est-pick" class="visually-hidden">Establishment</label>
+    <select id="est-pick" name="est_id" onchange="this.form.submit()">{% for e in ests %}<option value="{{ e.est_id }}" {{ "selected" if e.est_id == est }}>{{ e.est_name }}</option>{% endfor %}</select>
+    <noscript><button type="submit">Show</button></noscript>
+</form>
+{% endif %}
+
+<section class="sheet" aria-labelledby="h-hold">
+    <div class="card-header">
+        <h2 id="h-hold">{{ bal.held }} credits held{% if bal.retired %}, {{ bal.retired }} retired{% endif %}</h2>
+        {% if bal.held %}
+        <p>{% for src, n in bal.held_by_source.items() %}{{ n }} {{ {"verified": "verified", "simulated": "simulated", "legacy_opening": "legacy opening"}[src] }}{{ ", " if not loop.last }}{% endfor %}.
+        {% if bal.held_by_source.get("verified", 0) == 0 %}None of these are verified credits, so don't use them to claim a reduction.{% endif %}</p>
+        {% else %}<p>Nothing held yet.</p>{% endif %}
+    </div>
+    <details class="explainer"><summary>How to read a serial number</summary>
+        <p>A serial such as <span class="serial">CX-2026-000003517-000004016</span> reads: <b>CX</b> is CarbonX, <b>2026</b> is the vintage (the year the reduction was achieved), and the two numbers are the first and last credit in the block, here 3,517 to 4,016, which is 500 credits. Each credit is one tonne of CO&#8322;e and its number is never reused, so every tonne can be traced from issue to retirement.</p></details>
+    <ul class="legend">
+        <li>{{ prov("verified") }}</li><li>{{ prov("simulated") }}</li><li>{{ prov("legacy_opening") }}</li><li>{{ prov("retired") }}</li>
+    </ul>
+    {% set ranked = ribbons|sort(attribute="mine", reverse=true) %}
+    {% for r in ranked[:4] %}
+    <div style="margin-bottom: var(--s-4)">
+        <h3 class="serial" style="margin:0">{{ r.label }}</h3>
+        {{ ribbon(r) }}
+        <p class="small muted" style="margin:0">{{ r.mine }} of {{ r.quantity }} units in this {{ r.vintage }} batch {{ "are" if r.mine != 1 else "is" }} yours; the rest are held by others or retired.</p>
+    </div>
+    {% endfor %}
+    {% if ranked|length > 4 %}
+    <details style="margin-bottom: var(--s-4)"><summary>{{ ranked|length - 4 }} more batches with smaller holdings</summary>
+        {% for r in ranked[4:] %}<div style="margin:var(--s-3) 0"><span class="serial small">{{ r.label }}</span> <span class="muted small">{{ r.mine }} of {{ r.quantity }} yours</span>{{ ribbon(r) }}</div>{% endfor %}
+    </details>
+    {% endif %}
+    {% macro rows(hs) %}{% for h in hs %}<tr><td class="serial">{{ h.serial }}</td><td>{{ h.vintage }}</td><td>{{ prov(h.source) }}</td><td class="num">{{ h.quantity }}</td></tr>{% endfor %}{% endmacro %}
+    {% if holdings %}
+    <div class="table-container"><table>
+        <caption class="visually-hidden">Serial ranges held</caption>
+        <thead><tr><th>Serial range</th><th>Vintage</th><th>Source</th><th class="num">Units</th></tr></thead>
+        <tbody>{{ rows(holdings[:10]) }}</tbody>
+    </table></div>
+    {% if holdings|length > 10 %}
+    <details><summary>Show the other {{ holdings|length - 10 }} ranges</summary>
+        <div class="table-container"><table><tbody>{{ rows(holdings[10:]) }}</tbody></table></div></details>
+    {% endif %}
+    {% else %}
+    <div class="empty-state"><h3>No holdings yet</h3><p>Request an issuance once your emission records are verified, or buy credits on the <a href="/trade">trading page</a>.</p></div>
+    {% endif %}
+</section>
+
+<section class="sheet" aria-labelledby="h-issue">
+    <div class="card-header">
+        <h2 id="h-issue">Issue verified credits</h2>
+        <p>Credits are issued from an allowance surplus, and only when every emission record of the year has evidence and an independent review. A second administrator then approves the request.</p>
+    </div>
+    <form class="inline-form" method="get" action="/credits">
+        {% if is_admin %}<input type="hidden" name="est_id" value="{{ est }}">{% endif %}
+        <label for="vin-pick" style="margin:0">Year</label>
+        <input id="vin-pick" name="vintage" type="number" min="2000" max="2200" step="1" value="{{ vintage }}" style="width:7rem">
+        <button type="submit" class="secondary">Check {{ vintage }}</button>
+    </form>
+    <p><b>{{ elig.surplus_t }} t</b> allowance surplus, <b>{{ elig.issued_t }}</b> already issued, <b>{{ elig.pending_t }}</b> awaiting approval. Room to request: <b>{{ elig.headroom_t }}</b> credits.</p>
+    {% if elig.blockers %}
+    <div class="notice"><b>Not eligible yet.</b>
+        <ul style="margin:var(--s-2) 0 0 var(--s-4);padding:0">{% for b in elig.blockers %}<li>{{ b }}</li>{% endfor %}</ul></div>
+    {% endif %}
+    <form method="post" action="/credits/request">{{ csrf() }}
+        {% if is_admin %}<input type="hidden" name="est_id" value="{{ est }}">{% endif %}
+        <input type="hidden" name="vintage" value="{{ vintage }}">
+        <div class="form-row">
+            <div class="form-group"><label for="req-qty">Quantity (whole tonnes)</label>
+                <input id="req-qty" name="quantity" type="number" min="1" max="{{ [elig.headroom_t, 1]|max }}" step="1" required {{ "disabled" if not elig.eligible }}></div>
+        </div>
+        <button type="submit" {{ "disabled" if not elig.eligible }}>Request credits</button>
+    </form>
+
+    {% if requests %}
+    <h3 style="margin-top:var(--s-6)">Requests</h3>
+    <div class="table-container"><table>
+        <thead><tr><th>#</th><th>Year</th><th class="num">Units</th><th>Requested by</th><th>Status</th><th></th></tr></thead>
+        <tbody>{% for q in requests %}
+            <tr><td>{{ q.request_id }}</td><td>{{ q.vintage }}</td><td class="num">{{ q.quantity }}</td><td>{{ q.requested_by }}</td>
+                <td>{{ q.status|capitalize }}{% if q.decided_by %} by {{ q.decided_by }}{% endif %}</td>
+                <td>{% if q.status == "pending" and is_admin %}
+                    {% if q.requested_by == me %}<span class="muted small">You made this request, so another administrator must decide it.</span>
+                    {% else %}<form method="post" action="/credits/decide" class="buy-form">{{ csrf() }}<input type="hidden" name="request_id" value="{{ q.request_id }}"><input type="hidden" name="est_id" value="{{ est }}">
+                        <button name="decision" value="approve">Approve</button><button name="decision" value="decline" class="secondary">Decline</button></form>{% endif %}
+                    {% endif %}</td></tr>
+        {% endfor %}</tbody>
+    </table></div>
+    {% endif %}
+</section>
+
+<section class="sheet" aria-labelledby="h-ret">
+    <div class="card-header"><h2 id="h-ret">Retire credits</h2>
+        <p>Retiring removes credits from circulation for good, on behalf of a named beneficiary. Credits listed for sale can't be retired until the listing is cancelled.</p>
+        <p>Use it when you want to count credits against your own emissions. The record shows who retired them, for whom and why, and the credits can never be sold or used again. This platform records the retirement; it is not an official registry, so check whether your reporting scheme accepts it.</p></div>
+    <form method="post" action="/credits/retire">{{ csrf() }}
+        {% if is_admin %}<input type="hidden" name="est_id" value="{{ est }}">{% endif %}
+        <div class="form-row">
+            <div class="form-group"><label for="ret-qty">Quantity (whole tonnes)</label><input id="ret-qty" name="quantity" type="number" min="1" step="1" required></div>
+            <div class="form-group"><label for="ret-ben">Beneficiary</label><input id="ret-ben" name="beneficiary" type="text" maxlength="200" required placeholder="Who the credits are retired for"></div>
+            <div class="form-group"><label for="ret-why">Reason</label><input id="ret-why" name="reason" type="text" maxlength="500" required placeholder="For example: FY26 operational emissions"></div>
+        </div>
+        <button type="submit" class="danger" {{ "disabled" if not bal.held }}>Retire permanently</button>
+    </form>
+</section>
+
+<section class="sheet" aria-labelledby="h-ev">
+    <div class="card-header"><h2 id="h-ev">History</h2><p>Each line is one link in a hash chain. Changing an old line would break every line after it.</p></div>
+    {% if events %}
+    <div class="table-container"><table>
+        <thead><tr><th>When</th><th>What</th><th>Serials</th><th class="num">Units</th><th>From</th><th>To</th><th>By</th></tr></thead>
+        <tbody>{% for e in events[:10] %}<tr><td>{{ e.created_at }}</td><td>{{ {"issue": "Issued", "transfer": "Traded", "retire": "Retired"}.get(e.event_type, e.event_type) }}</td>
+            <td class="serial">{{ e.serial }}</td><td class="num">{{ e.quantity }}</td><td>{{ e.from_est or "" }}</td><td>{{ e.to_est or "" }}</td><td>{{ e.actor }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% else %}<div class="empty-state"><h3>No history yet</h3><p>Issuing, trading and retiring credits will show up here.</p></div>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

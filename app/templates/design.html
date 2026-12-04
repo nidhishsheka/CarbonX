@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Design system{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1>Design system</h1>
+    <p>One rule runs through CarbonX: every number says how far it can be trusted. Trust level is drawn as a texture, so it reads the same on a badge, a table row and a serial ribbon, in either theme and in print.</p>
+</div>
+
+<section class="sheet" aria-labelledby="d-prov">
+    <div class="card-header"><h2 id="d-prov">Provenance</h2><p>Solid means a person other than the preparer reviewed the evidence. Hatched means the figure comes from a simulator. Dotted means the balance predates verified issuance.</p></div>
+    <ul class="legend">
+        <li><span class="prov prov-verified">Verified</span></li>
+        <li><span class="prov prov-simulated">Simulated</span></li>
+        <li><span class="prov prov-legacy">Legacy opening</span></li>
+        <li><span class="prov prov-retired">Retired</span></li>
+    </ul>
+    <h3>Serial ribbon</h3>
+    <p>One batch drawn to scale. Each segment is a range of serial numbers; its width is its share of the batch.</p>
+    <div class="ribbon" role="img" aria-label="Batch of 100 units: 60 verified, 25 simulated, 15 retired">
+        <i class="verified" style="flex: 60" title="CX-2026-000000001 to 000000060, verified"></i>
+        <i class="simulated" style="flex: 25" title="000000061 to 000000085, simulated"></i>
+        <i class="gone" style="flex: 15" title="000000086 to 000000100, retired"></i>
+    </div>
+    <p class="small muted"><span class="serial">CX-2026-000000001</span> to <span class="serial">000000100</span></p>
+</section>
+
+<section class="sheet" aria-labelledby="d-color">
+    <div class="card-header"><h2 id="d-color">Colour</h2><p>Indigo ink on cool paper. Colour is spent on status and on the one action colour; nothing is coloured for decoration. Both themes meet 4.5:1 for text.</p></div>
+    <div class="swatches">
+        {% for name, var in [("Ground", "--ground"), ("Sheet", "--surface"), ("Ink", "--ink"), ("Action", "--accent"), ("Verified", "--verified"), ("Simulated", "--simulated"), ("Legacy", "--legacy"), ("Fault", "--fault")] %}
+        <div><i style="background:var({{ var }})"></i><small><b>{{ name }}</b> <code>{{ var }}</code></small></div>
+        {% endfor %}
+    </div>
+</section>
+
+<section class="sheet" aria-labelledby="d-type">
+    <div class="card-header"><h2 id="d-type">Type</h2><p>Literata for headings and figures, Hanken Grotesk for everything you read and press. Numerals are tabular so columns line up. Monospace is kept for hashes.</p></div>
+    <p class="specimen">Allowance surplus 4,382 t</p>
+    <h2>Credits held by Issuer Steel</h2>
+    <h3>Retire credits</h3>
+    <p>Body text sits at about 70 characters a line. Credits are whole tonnes of CO2e; each carries a serial number that never changes hands without leaving a record.</p>
+    <p>Ledger head <span class="hash">a164e3ae311f7980c2b4</span> &middot; serial <span class="serial">CX-2026-000000042</span></p>
+</section>
+
+<section class="sheet" aria-labelledby="d-ctl">
+    <div class="card-header"><h2 id="d-ctl">Controls</h2></div>
+    <div class="form-actions" style="margin-top:0">
+        <button type="button">Approve issuance</button>
+        <button type="button" class="secondary">Request credits</button>
+        <button type="button" class="danger">Retire permanently</button>
+        <button type="button" disabled>Not eligible yet</button>
+    </div>
+    <form onsubmit="return false" style="margin-top:var(--s-5)">
+        <div class="form-row">
+            <div class="form-group"><label for="d-qty">Quantity (whole tonnes)</label><input id="d-qty" type="number" min="1" step="1" value="10"></div>
+            <div class="form-group"><label for="d-ben">Beneficiary</label><input id="d-ben" type="text" placeholder="Who the credits are retired for"></div>
+            <div class="form-group"><label for="d-vin">Vintage</label><select id="d-vin"><option>2026</option><option>2025</option></select></div>
+        </div>
+    </form>
+</section>
+
+<section class="sheet" aria-labelledby="d-tbl">
+    <div class="card-header"><h2 id="d-tbl">Table</h2><p>Left-aligned text, right-aligned figures, one hairline per row.</p></div>
+    <div class="table-container"><table>
+        <caption class="visually-hidden">Example holdings</caption>
+        <thead><tr><th>Serial range</th><th>Source</th><th class="num">Units</th><th>Status</th></tr></thead>
+        <tbody>
+            <tr><td class="serial">CX-2026-000000001-000000060</td><td><span class="prov prov-verified">Verified</span></td><td class="num">60</td><td>Held</td></tr>
+            <tr><td class="serial">CX-2026-000000061-000000085</td><td><span class="prov prov-simulated">Simulated</span></td><td class="num">25</td><td>Held</td></tr>
+            <tr><td class="serial">CX-2026-000000086-000000100</td><td><span class="prov prov-legacy">Legacy opening</span></td><td class="num">15</td><td><span class="prov prov-retired">Retired</span></td></tr>
+        </tbody>
+        <tfoot><tr><td colspan="2">Held now</td><td class="num">85</td><td></td></tr></tfoot>
+    </table></div>
+</section>
+
+<section class="sheet" aria-labelledby="d-msg">
+    <div class="card-header"><h2 id="d-msg">Messages</h2><p>Say what happened and what to do next. Errors do not apologise.</p></div>
+    <div class="flash flash-success" role="status">Issued 40 credits, serials CX-2026-000000001 to 000000040.</div>
+    <div class="flash flash-info" role="status">Approval needs a second administrator: you made this request.</div>
+    <div class="notice">2 of 5 emission records for 2026 have no reviewer yet. Review them before requesting credits.</div>
+    <div class="form-error" role="alert">Quantity must be a whole number between 1 and 4,382.</div>
+    <div class="empty-state"><h3>No holdings yet</h3><p>Request an issuance once your 2026 emission records are verified, or buy credits on the trading page.</p></div>
+    <p><span class="status-badge surplus">Surplus</span> <span class="status-badge deficit">Deficit</span> <span class="band band-low">Low</span> <span class="band band-medium">Medium</span> <span class="band band-high">High</span></p>
+</section>
+{% endblock %}

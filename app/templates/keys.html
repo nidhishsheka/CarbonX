@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+    <h1>API keys and webhooks</h1>
+    <p>Keys let your own systems call the CarbonX API as you, with no more rights than your account has. Only a hash is stored, so a key is shown <strong>once</strong>.
+       Exchange a key for a 15-minute bearer token at <code>POST /api/v1/auth/token</code>, or send it in an <code>X-API-Key</code> header. Revoking a key stops it on the next request.</p>
+</div>
+
+{% if made %}
+<div class="data-card xai-headline xai-normal">
+    <div class="card-header"><div><h2>Your new key</h2></div></div>
+    <p><code style="word-break:break-all">{{ made.key }}</code></p>
+    <p class="section-subtitle">Copy it now. Scopes: {{ made.scopes | join(', ') }}; {{ made.rate_per_min }} requests per minute.</p>
+</div>
+{% endif %}
+{% if error %}<div class="data-card xai-below"><p>{{ error }}</p></div>{% endif %}
+
+<div class="data-card">
+    <div class="card-header"><div><h2>Create a key</h2></div></div>
+    <form method="POST" action="/keys" class="calc-grid">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-group"><label for="name">Name</label><input id="name" name="name" maxlength="60" required placeholder="e.g. reporting script"></div>
+        <div class="form-group"><label>Scopes</label>
+            {% for s in scopes %}<label style="display:block"><input type="checkbox" name="scopes" value="{{ s }}" {{ 'checked' if s == 'read' }}> {{ s }}</label>{% endfor %}</div>
+        <div class="form-group"><label for="rate">Requests per minute</label><input id="rate" type="number" name="rate_per_min" value="60" min="1" max="600"></div>
+        <div class="form-group"><label for="ttl">Expires after (days, optional)</label><input id="ttl" type="number" name="ttl_days" min="1" max="365"></div>
+        <div class="form-group"><button type="submit">Create key</button></div>
+    </form>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>Your keys</h2></div></div>
+    <table class="data-table"><thead><tr><th>Name</th><th>Key</th><th>Scopes</th><th>Rate</th><th>Status</th><th>Last used</th><th></th></tr></thead><tbody>
+    {% for k in keys %}<tr><td>{{ k.name }}</td><td><code>{{ k.prefix }}</code></td><td>{{ k.scopes | join(', ') }}</td><td>{{ k.rate_per_min }}/min</td><td>{{ k.status }}</td><td>{{ k.last_used_at or 'never' }}</td>
+        <td>{% if k.status == 'active' %}<form method="POST" action="/keys/{{ k.key_id }}/revoke"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Revoke</button></form>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="7">No keys yet.</td></tr>{% endfor %}
+    </tbody></table>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>Webhooks</h2></div></div>
+    <p class="section-subtitle">Register with <code>POST /api/v1/webhooks</code> (<code>{"url": "https://…", "events": ["trade.executed"]}</code>). Deliveries are signed with <code>X-CarbonX-Signature: v1=HMAC_SHA256(secret, "timestamp.body")</code>,
+       sent at least once (de-duplicate on <code>X-CarbonX-Delivery</code>), and only for events that concern your establishment. Events: {{ event_types | join(', ') }}.</p>
+    <table class="data-table"><thead><tr><th>URL</th><th>Events</th><th>Active</th><th>Failures</th></tr></thead><tbody>
+    {% for h in hooks %}<tr><td>{{ h.url }}</td><td>{{ h.events | join(', ') }}</td><td>{{ 'yes' if h.active else 'no (disabled after repeated failures)' }}</td><td>{{ h.failures }}</td></tr>
+    {% else %}<tr><td colspan="4">No webhooks registered.</td></tr>{% endfor %}
+    </tbody></table>
+</div>
+{% endblock %}

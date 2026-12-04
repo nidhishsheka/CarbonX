@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf %}
+{% block title %}Your account{% endblock %}
+{% block content %}
+{% set c = a.company %}
+<div class="page-header">
+    <h1>{{ a.username }}</h1>
+    <p>{% if a.role == "admin" %}Administrator{% else %}{{ "Company account" }}{% endif %}{% if c %} for <b>{{ c.name }}</b>{% endif %}. Member since {{ a.since }}.</p>
+</div>
+
+{% if c %}
+<section class="sheet" aria-labelledby="h-co">
+    <div class="card-header"><h2 id="h-co">{{ c.name }}</h2><p>The establishment this account acts for.</p></div>
+    <div class="table-container"><table><tbody>
+        <tr><th>Sector</th><td>{{ c.type or "Not set" }}</td><th>Location</th><td>{{ c.location or "Not set" }}</td></tr>
+        <tr><th>Baseline</th><td>{% if c.baseline_kg is not none %}{{ '{:,.0f}'.format(c.baseline_kg) }} kg CO2e in {{ c.baseline_year }}{% else %}Not set{% endif %}</td>
+            <th>Plant</th><td>{% if c.plant %}{{ '{:,.0f}'.format(c.plant.capacity_t) }} t capacity, since {{ c.plant.commissioned_year }}, {{ c.plant.fuel_type|replace("_", " ") }}{% else %}No operating profile yet. <a href="/operations">Add one</a>{% endif %}</td></tr>
+        <tr><th>Establishment ID</th><td>{{ c.est_id }}</td><th>Others on this company</th><td>{{ c.colleagues|join(", ") if c.colleagues else "Only you" }}</td></tr>
+    </tbody></table></div>
+</section>
+
+<section class="sheet" aria-labelledby="h-now">
+    <div class="card-header"><h2 id="h-now">Where you stand</h2></div>
+    <div class="table-container"><table><tbody>
+        <tr><th>Credits held</th><td><b>{{ c.held }}</b>{% for s, n in c.sources.items() %} <span class="prov prov-{{ 'legacy' if s == 'legacy_opening' else s }}">{{ n }} {{ s|replace("_", " ") }}</span>{% endfor %}</td>
+            <th>Credits retired</th><td>{{ c.retired }}</td></tr>
+        <tr><th>Waiting for approval</th><td>{{ c.pending }} request{{ "" if c.pending == 1 else "s" }}</td>
+            <th>Emission figures</th><td>{{ c.verified }} of {{ c.records }} verified{% if c.needs_evidence %}, {{ c.needs_evidence }} need evidence{% endif %}</td></tr>
+    </tbody></table></div>
+    {% set p = c.position %}
+    <h3 style="margin-top:var(--s-5)">Carbon neutrality, {{ p.year }}</h3>
+    <p>{% if p.status in ("neutral", "compliant") %}You are on track: your {{ p.year }} emissions are within your allowance or covered by surrendered credits.
+        {% elif p.status in ("open", "overdue") %}You owe <b>{{ p.remaining_t }} credits</b> for {{ p.year }}, due {{ p.deadline_label }}. You hold {{ p.free_t }}.
+        {% elif p.status == "no_baseline" %}Set a baseline to see your obligation.{% else %}No {{ p.year }} emission figures yet.{% endif %}
+        <a href="/compliance">Open the year</a></p>
+    <p class="small"><a href="/credits">Open credits</a> &middot; <a href="/accounting">Open emission records</a> &middot; <a href="/trade">Trade</a></p>
+</section>
+{% elif a.role == "company" %}
+<div class="empty-state"><h3>No company linked yet</h3><p>Register your establishment to see credits, records and trading here. <a href="/add_establishment">Register it</a>.</p></div>
+{% else %}
+<section class="sheet"><div class="card-header"><h2>Administrator</h2><p>This account isn't tied to one company. It can review figures, approve issuance requests and save integrity checkpoints for any of them.</p></div>
+    <p class="small"><a href="/accounting">Review queue</a> &middot; <a href="/credits">Issuance requests</a> &middot; <a href="/admin/users">Users</a> &middot; <a href="/integrity">Integrity</a></p></section>
+{% endif %}
+
+<section class="sheet" aria-labelledby="h-me">
+    <div class="card-header"><h2 id="h-me">Your sign-in</h2></div>
+    <div class="table-container"><table><tbody>
+        <tr><th>Username</th><td>{{ a.username }}</td><th>Role</th><td>{{ a.role|capitalize }}</td></tr>
+        <tr><th>Unread notifications</th><td><a href="/notifications">{{ a.unread }}</a></td><th>Active API keys</th><td><a href="/keys">{{ a.api_keys }}</a></td></tr>
+    </tbody></table></div>
+    <h3 style="margin-top:var(--s-5)">Change password</h3>
+    <form method="post" action="/account/password" autocomplete="off">{{ csrf() }}
+        <div class="form-row">
+            <div class="form-group"><label for="pw-cur">Current password</label><input id="pw-cur" name="current" type="password" autocomplete="current-password" required></div>
+            <div class="form-group"><label for="pw-new">New password (at least 8 characters)</label><input id="pw-new" name="new" type="password" autocomplete="new-password" minlength="8" required></div>
+            <div class="form-group"><label for="pw-cf">Repeat the new password</label><input id="pw-cf" name="confirm" type="password" autocomplete="new-password" minlength="8" required></div>
+        </div>
+        <button type="submit">Change password</button>
+    </form>
+</section>
+{% endblock %}

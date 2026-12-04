@@ -1,0 +1,102 @@
+# Render Blueprint. Two ways to run this app; pick ONE block.
+#
+# C) POSTGRESQL (real data, several instances). See the block at the very bottom and DEPLOY.md.
+#
+# A) FREE DEMO (default below). Free web services have an EPHEMERAL filesystem, so the SQLite file is lost on every
+#    redeploy, restart and idle spin-down (~15 min). That is fine for a portfolio demo: on each start the app rebuilds
+#    a SIMULATED market, and the banner says so. Nothing a visitor enters survives.
+#
+# B) PERSISTENT (paid plan). Persistent disks need a paid instance type, attach to a single instance and disable
+#    zero-downtime deploys. Switch to the "persistent" block at the bottom.
+services:
+  - type: web
+    name: carbonx
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-prod.txt
+    startCommand: sh scripts/start.sh
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.3
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ADMIN_PASSWORD
+        sync: false              # you will be prompted; at least 12 characters
+      - key: CARBONX_HTTPS
+        value: "1"
+      - key: CARBONX_BEHIND_PROXY
+        value: "1"
+      - key: CARBONX_DEMO
+        value: "1"
+      - key: CARBONX_SEED
+        value: sim
+      - key: CARBONX_DB
+        value: /tmp/cc.db
+
+# ---------------------------------------------------------------------------------------------------------------
+# PERSISTENT variant (replace the service above with this). Real data, survives deploys and restarts.
+#
+# services:
+#   - type: web
+#     name: carbonx
+#     runtime: python
+#     plan: starter              # any paid web-service plan; check Render's pricing page for current prices
+#     buildCommand: pip install -r requirements-prod.txt
+#     startCommand: sh scripts/start.sh
+#     healthCheckPath: /healthz
+#     disk:
+#       name: carbonx-data
+#       mountPath: /var/data
+#       sizeGB: 1
+#     envVars:
+#       - key: PYTHON_VERSION
+#         value: 3.12.3
+#       - key: SECRET_KEY
+#         generateValue: true
+#       - key: ADMIN_PASSWORD
+#         sync: false
+#       - key: CARBONX_HTTPS
+#         value: "1"
+#       - key: CARBONX_BEHIND_PROXY
+#         value: "1"
+#       - key: CARBONX_SEED
+#         value: empty           # or "demo"; the file lives on the disk and is only created once
+#       - key: CARBONX_DB
+#         value: /var/data/cc.db
+
+# ---------------------------------------------------------------------------------------------------------------
+# POSTGRESQL variant (replace the service above with this). The database is a separate Render resource, so the web
+# service needs no disk, can run several instances and can redeploy with zero downtime. Check Render's pricing page for
+# the current plans and for what a free PostgreSQL instance allows (free databases have historically been time-limited).
+#
+# services:
+#   - type: web
+#     name: carbonx
+#     runtime: python
+#     plan: starter
+#     buildCommand: pip install -r requirements-prod.txt
+#     startCommand: sh scripts/start.sh          # first boot creates the schema and the admin user; later boots just check it
+#     healthCheckPath: /healthz
+#     envVars:
+#       - key: PYTHON_VERSION
+#         value: 3.12.3
+#       - key: SECRET_KEY
+#         generateValue: true
+#       - key: ADMIN_PASSWORD
+#         sync: false
+#       - key: CARBONX_HTTPS
+#         value: "1"
+#       - key: CARBONX_BEHIND_PROXY
+#         value: "1"
+#       - key: CARBONX_SEED
+#         value: empty                           # or "demo" / "sim" for a populated demo
+#       - key: DATABASE_URL
+#         fromDatabase:
+#           name: carbonx-db
+#           property: connectionString
+# databases:
+#   - name: carbonx-db
+#     plan: basic-256mb                          # plan names change: check the dashboard
+#     databaseName: carbonx
+#     user: carbonx

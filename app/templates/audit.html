@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+    <h1>Audit reports</h1>
+    <p>A signed PDF of every ledgered trade in a period. The records are bound into a Merkle tree whose root, the ledger head and a chain check are signed
+       ({{ key.alg }}{% if key.kid %}, key <code>{{ key.kid }}</code>{% endif %}). Anyone can check the signature; the signed-in owner can also compare it with the live ledger. It proves the ledger recorded these trades and has not been altered since, not that the trades are economically genuine.</p>
+</div>
+<div class="data-card">
+    <form method="GET" action="/api/v1/audit/report" class="calc-grid">
+        {% if ests %}<div class="form-group"><label for="est">Establishment</label><select id="est" name="est_id">{% for e in ests %}<option value="{{ e.est_id }}">{{ e.est_name }}</option>{% endfor %}</select></div>{% endif %}
+        <div class="form-group"><label for="s">From</label><input id="s" type="date" name="start" required></div>
+        <div class="form-group"><label for="e">To</label><input id="e" type="date" name="end" required></div>
+        <div class="form-group"><button type="submit">Download PDF</button></div>
+    </form>
+</div>
+<div class="data-card">
+    <div class="card-header"><div><h2>Reports issued</h2></div></div>
+    <table class="data-table"><thead><tr><th>#</th><th>Establishment</th><th>Period</th><th>Trades</th><th>Merkle root</th><th>Issued</th></tr></thead><tbody>
+    {% for r in past %}<tr><td>{{ r.report_id }}</td><td>{{ r.est_id }}</td><td>{{ r.period_start }} to {{ r.period_end }}</td><td>{{ r.record_count }}</td><td><code>{{ r.merkle_root[:16] }}…</code></td><td>{{ r.created_at }}</td></tr>
+    {% else %}<tr><td colspan="6">None yet.</td></tr>{% endfor %}
+    </tbody></table>
+</div>
+{% endblock %}

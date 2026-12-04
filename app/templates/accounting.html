@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf %}
+{% block title %}{{ "Accounting" if admin else "Emission records" }}{% endblock %}
+{% macro pill(state, label) %}<span class="state state-{{ state }}">{{ label }}</span>{% endmacro %}
+{% block content %}
+<div class="page-header">
+    <h1>{{ "Accounting" if admin else "Emission records" }}</h1>
+    <p>Credits can only be issued from figures that have supporting evidence and an independent review. Open a record to attach evidence{% if admin %} or to review it{% endif %}.</p>
+</div>
+
+{% if no_est %}
+<div class="empty-state"><h3>No establishment yet</h3><p>Records belong to an establishment. Register one, or ask an administrator to link your account.</p></div>
+{% else %}
+
+<form class="inline-form" method="get" action="/accounting">
+    {% if admin %}
+    <label for="f-est" class="visually-hidden">Establishment</label>
+    <select id="f-est" name="est_id" onchange="this.form.submit()"><option value="">All establishments</option>{% for e in ests %}<option value="{{ e.est_id }}" {{ "selected" if e.est_id == est }}>{{ e.est_name }}</option>{% endfor %}</select>
+    {% endif %}
+    <label for="f-year" class="visually-hidden">Year</label>
+    <select id="f-year" name="year" onchange="this.form.submit()"><option value="">All years</option>{% for y in years %}<option value="{{ y }}" {{ "selected" if y == year }}>{{ y }}</option>{% endfor %}</select>
+    {% if state %}<input type="hidden" name="state" value="{{ state }}">{% endif %}
+    <noscript><button type="submit">Filter</button></noscript>
+</form>
+
+<section class="sheet" aria-labelledby="h-q">
+    <div class="card-header"><h2 id="h-q">Review queue</h2>
+        <p>{{ counts.verified }} of {{ counts.values()|sum }} figures are verified{% if year %} for {{ year }}{% endif %}.</p></div>
+    <ul class="legend">
+        <li><a href="{{ url_for('accounting_pages.page', est_id=est, year=year) }}" {{ 'aria-current=page' if not state }}>All</a></li>
+        {% for s in states %}<li><a href="{{ url_for('accounting_pages.page', est_id=est, year=year, state=s) }}" {{ 'aria-current=page' if state == s }}>{{ pill(s, labels[s]) }} <b>{{ counts[s] }}</b></a></li>{% endfor %}
+    </ul>
+
+    {% if rows %}
+    <div class="table-container"><table>
+        <caption class="visually-hidden">Emission figures and their review state</caption>
+        <thead><tr><th>#</th>{% if admin and not est %}<th>Establishment</th>{% endif %}<th>Period</th><th>Item</th><th class="num">kg CO2e</th><th>Data</th><th>State</th><th class="num">Evidence</th></tr></thead>
+        <tbody>{% for r in rows %}
+        <tr><td><a href="/accounting/{{ r.calc_id }}">{{ r.calc_id }}</a></td>{% if admin and not est %}<td>{{ r.est_name }}</td>{% endif %}<td>{{ r.period }}</td><td>{{ r.item }}</td>
+            <td class="num">{{ '{:,.1f}'.format(r.kg_co2e) }}</td>
+            <td>{% if r.provenance == "simulated" %}<span class="prov prov-simulated">Simulated</span>{% else %}{{ r.provenance|capitalize }}{% endif %}</td>
+            <td>{{ pill(r.state, r.state_label) }}{% if r.flagged %} <span class="state state-changed" title="More than 3 times this establishment's own median for the item">Unusually high</span>{% endif %}</td>
+            <td class="num">{{ r.evidence_count }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    <p class="small muted">{% if page > 1 %}<a href="{{ url_for('accounting_pages.page', est_id=est, year=year, state=state, page=page-1) }}">Newer</a>{% endif %}
+        {% if page > 1 and more %} &middot; {% endif %}{% if more %}<a href="{{ url_for('accounting_pages.page', est_id=est, year=year, state=state, page=page+1) }}">Older</a>{% endif %}</p>
+    {% else %}
+    <div class="empty-state"><h3>Nothing here</h3><p>No figures match this filter. Records appear when activity is recorded on the <a href="/add_activity">activities page</a> or operating months are saved.</p></div>
+    {% endif %}
+</section>
+
+{% if est and years %}
+<section class="sheet" aria-labelledby="h-bulk">
+    <div class="card-header"><h2 id="h-bulk">Attach one document to a whole year</h2>
+        <p>An audit report or an annual invoice pack often backs every figure of a year. This attaches it to each figure of that year that has no evidence yet. The file is fingerprinted in your browser and never uploaded.</p></div>
+    <form method="post" action="/accounting/bulk-evidence">{{ csrf() }}
+        {% if admin %}<input type="hidden" name="est_id" value="{{ est }}">{% endif %}
+        <input type="hidden" name="sha256"><input type="hidden" name="filename">
+        <div class="form-row">
+            <div class="form-group"><label for="b-year">Year</label><select id="b-year" name="year">{% for y in years %}<option value="{{ y }}" {{ "selected" if y == year }}>{{ y }}</option>{% endfor %}</select></div>
+            <div class="form-group"><label for="b-desc">What it is</label><input id="b-desc" name="description" type="text" maxlength="300" placeholder="For example: 2026 utility invoices, audited" required></div>
+            <div class="form-group"><label for="b-file">Document</label><input id="b-file" type="file" data-fingerprint></div>
+        </div>
+        <p class="small muted" data-fingerprint-status>Choose a file to fingerprint it.</p>
+        <button type="submit">Attach to unevidenced figures</button>
+    </form>
+</section>
+{% endif %}
+
+{% if admin %}
+<section class="sheet" aria-labelledby="h-int">
+    <div class="card-header"><h2 id="h-int">{% if verdict.ok %}The figures match their sources{% else %}Some figures differ from their sources{% endif %}</h2>
+        <p>Every figure is re-derived from the source data. One that no longer matches a fresh calculation is flagged and its approval withdrawn.</p></div>
+    <div class="table-container"><table><tbody>
+        <tr><th>Records</th><td>{{ verdict.records }}</td><th>Missing</th><td>{{ verdict.missing }}</td><th>Stale</th><td>{{ verdict.stale }}</td></tr>
+        <tr><th>Orphans</th><td>{{ verdict.orphans }}</td><th>Unidentified factor</th><td colspan="3">{{ verdict.unidentified_factor }}</td></tr>
+    </tbody></table></div>
+</section>
+
+<section class="sheet" aria-labelledby="h-rec">
+    <div class="card-header"><h2 id="h-rec">Legacy and digital-twin totals</h2>
+        <p>Scope 1 and 2, kg CO2e, where both pipelines cover the same year. They use different factor sets, so differences are expected and shown rather than hidden.</p></div>
+    {% if reconcile %}
+    <div class="table-container"><table><thead><tr><th>Establishment</th><th>Year</th><th class="num">Legacy</th><th class="num">Twin</th><th class="num">Difference</th><th>Agree</th></tr></thead><tbody>
+    {% for r in reconcile %}<tr><td>{{ r.est_id }}</td><td>{{ r.year }}</td><td class="num">{{ '{:,.1f}'.format(r.legacy_kg) }}</td><td class="num">{{ '{:,.1f}'.format(r.twin_kg) }}</td><td class="num">{{ '{:,.1f}'.format(r.difference_kg) }}</td><td>{{ 'Yes' if r.agrees else 'No' }}</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% else %}<div class="empty-state"><h3>No overlap</h3><p>No establishment has both a legacy activity history and operating months for the same year.</p></div>{% endif %}
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

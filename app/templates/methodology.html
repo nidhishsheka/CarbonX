@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Methodology | CarbonX{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1>How the numbers are made</h1>
+    <p>Every figure on CarbonX comes from one of the rules below. This page also says what the platform is not: it is a working registry and trading system, not an accredited scheme.</p>
+</div>
+
+<section class="sheet" aria-labelledby="m-status">
+    <div class="card-header"><h2 id="m-status">What this platform is, and is not</h2></div>
+    <p>CarbonX records emissions, issues serial-numbered credits against verified figures, lets companies trade them, and checks that each company ends the year carbon neutral. Its records are tamper-evident and can be checked by anyone with access.</p>
+    <p><b>It is not certified.</b> It has not been accredited under a carbon standard (such as Verra, Gold Standard or a national scheme), its credits are not recognised offsets, and it has not been audited by a third-party verifier. Verification here means an independent person on the platform has reviewed the supporting document; it is not a substitute for an accredited verification body. Use the platform to practise, model, or run an internal or closed-group scheme.</p>
+</section>
+
+<section class="sheet" aria-labelledby="m-emis">
+    <div class="card-header"><h2 id="m-emis">Emissions</h2></div>
+    <p>Emissions in kg of CO2 equivalent = activity quantity × emission factor. Two engines feed the same ledger of figures: activity records (methodology <code>{{ legacy_method }}</code>) and operating months from the plant model (<code>{{ twin_method }}</code>). Where a year has activity records they are used; otherwise the operating-month figures are. A year is never counted twice. Scope 1 and 2 only.</p>
+    <p>Each figure is stored with the factor it used, a fingerprint of its inputs and its provenance (reported, metered or simulated). If a figure changes after review, the review no longer applies and the figure goes back to awaiting review.</p>
+</section>
+
+<section class="sheet" aria-labelledby="m-fac">
+    <div class="card-header"><h2 id="m-fac">Emission factors in use</h2></div>
+    {% if illustrative %}<div class="notice bad" role="status"><b>{{ illustrative }} of {{ factors|length }} factors are illustrative defaults,</b> not values from an official inventory. Replace them with published values before relying on any figure: an administrator can import them from a CSV with <code>scripts/import_factors.py</code>, naming the publication, version and geography for each.</div>
+    {% else %}<p>Every active factor below names its source.</p>{% endif %}
+    <div class="table-container"><table><thead><tr><th>Source</th><th class="num">kg CO2e per unit</th><th>Unit</th><th>Year</th><th>Version</th><th>Where it comes from</th></tr></thead><tbody>
+    {% for f in factors %}<tr><td>{{ f.source_name }}</td><td class="num">{{ f.factor_value }}</td><td>{{ f.unit }}</td><td>{{ f.effective_year }}</td><td>{{ f.version or '-' }}</td>
+        <td>{% if f.illustrative %}<span class="state state-open">Illustrative</span> {% endif %}{{ f.source_ref or 'not recorded' }}{% if f.geography and f.geography != 'unspecified' %} ({{ f.geography }}){% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>
+</section>
+
+<section class="sheet" aria-labelledby="m-neut">
+    <div class="card-header"><h2 id="m-neut">Carbon neutrality each year</h2></div>
+    <ol>
+        <li><b>Allowance.</b> Each establishment's baseline emissions, reduced by its sector's reduction percentage, give the allowance for a calendar year.</li>
+        <li><b>Gap.</b> Emissions for the year minus the allowance. Emissions that a reviewer rejected are not counted; emissions that are unreviewed do count.</li>
+        <li><b>Obligation or surplus.</b> A positive gap becomes an obligation of that many tonnes rounded <em>up</em> to whole credits. A negative gap becomes a surplus rounded <em>down</em>. One credit is one tonne of CO2e.</li>
+        <li><b>Surrender.</b> The obligation is met by retiring credits the company holds, bought on the market or kept from earlier years. A retired credit can never be used again.</li>
+        <li><b>Deadline.</b> {{ grace }} days after 31 December. After it, an administrator closes the year and an immutable statement is written for each establishment: compliant, non-compliant, no figures reported, or no baseline.</li>
+        <li><b>Carry-forward.</b> Credits never expire. What a company holds after meeting its obligation stays in its wallet for the next year; there is no separate balance to move.</li>
+        <li><b>Penalty.</b> A non-compliant year creates a penalty: the missing credits must still be surrendered, and a fee of {{ multiple }} × the recent market price per missing credit is recorded. Until both are cleared the company cannot offer credits for sale. It can still buy. The platform records the fee; collecting the money happens outside it.</li>
+    </ol>
+</section>
+
+<section class="sheet" aria-labelledby="m-cred">
+    <div class="card-header"><h2 id="m-cred">Credits</h2></div>
+    <p>Credits are issued only against figures a reviewer has verified, with the issuance approved by a second person (four eyes). Each credit batch has a range of serial numbers; every issue, transfer and retirement is a link in a hash chain, so history cannot be rewritten without the chain failing its own check. The wallet is derived from these records. Optionally the chain is also pinned on a public blockchain, so even someone who rebuilds the hashes can be caught.</p>
+</section>
+
+<section class="sheet" aria-labelledby="m-lim">
+    <div class="card-header"><h2 id="m-lim">Known limits</h2></div>
+    <ul>
+        <li>The platform proves what was recorded and that it has not changed since. It cannot prove that an activity record matches reality; that is what the evidence and the independent review are for.</li>
+        <li>Forecasts (outlook, trajectory, price) are statistical projections with stated uncertainty, not commitments.</li>
+        <li>Sample companies, trades and prices that appear in demo installs are simulated and are labelled as such.</li>
+    </ul>
+</section>
+{% endblock %}

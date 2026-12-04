@@ -1,0 +1,66 @@
+# CarbonX on PostgreSQL: database, one-shot migration, web, API-only service and the background worker.
+#
+#   cp .env.example .env      # then edit the three secrets
+#   docker compose up --build
+#
+# The web/api/worker processes share nothing but the database, so you can run as many of each as you like, on as many
+# machines as you like (point DATABASE_URL at a managed PostgreSQL and delete the `db` service).
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: carbonx
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: carbonx
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U carbonx -d carbonx"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:                                   # creates the schema and the admin user on first run; a no-op afterwards
+    build: .
+    command: python3 scripts/bootstrap.py
+    environment: &env
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
+      # CARBONX_DB (not DATABASE_URL): the image sets CARBONX_DB for its SQLite default, and CARBONX_DB wins over DATABASE_URL.
+      CARBONX_DB: postgresql://carbonx:${POSTGRES_PASSWORD}@db:5432/carbonx
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env (12+ characters)}
+      CARBONX_SEED: ${CARBONX_SEED:-empty}   # empty | demo | sim (simulated market, for demos)
+      CARBONX_BEHIND_PROXY: "1"
+      CARBONX_INLINE_EVENTS: "0"             # the worker delivers events, not the web requests
+      # Ledger anchoring (optional; see README "Phase 10"). Leave unset to switch it off.
+      CARBONX_CHAIN_RPC: ${CARBONX_CHAIN_RPC:-}
+      CARBONX_CHAIN_CONTRACT: ${CARBONX_CHAIN_CONTRACT:-}
+    depends_on:
+      db: {condition: service_healthy}
+    restart: "no"
+
+  web:
+    build: .
+    command: gunicorn "app:create_app()" --bind 0.0.0.0:8000 --workers 2 --threads 4
+    environment: *env
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    ports: ["8000:8000"]
+
+  api:
+    build: .
+    command: gunicorn "app:create_app(service='api')" --bind 0.0.0.0:8001 --workers 2 --threads 4
+    environment: *env
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    ports: ["8001:8001"]
+
+  worker:
+    build: .
+    command: python -m app.platform.worker
+    environment:
+      <<: *env
+      CARBONX_CHAIN_PRIVATE_KEY: ${CARBONX_CHAIN_PRIVATE_KEY:-}      # only the worker signs; web and api need just the RPC address to read
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+volumes:
+  pgdata:

@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+    <h1>Ledger anchors</h1>
+    <p>The trade ledger lives in this database; a 32-byte commitment to it is also written to a smart contract on an Ethereum-compatible chain. If anyone with database access later rewrites history, the database stops matching what was pinned - even if they recompute every hash so the ledger's own check still passes - and the block range of the change can be named. An anchor proves the ledger has not changed since it was pinned, not that the trades were genuine when they were made.</p>
+</div>
+<div class="explainer"><p><b>What an anchor is.</b> A short fingerprint of the trade ledger is published to a public blockchain, where nobody at this company can alter it. Later the ledger is compared with that published fingerprint. If history was rewritten after the anchor, the two no longer match and the changed range is shown.</p>
+    <p>An anchor proves the ledger has not changed since it was published. It does not prove a trade was genuine when it was recorded. Anchoring needs a blockchain connection to be set up by the administrator.</p></div>
+{% if not configured %}
+<div class="data-card"><p>Anchoring is not switched on. Set <code>CARBONX_CHAIN_RPC</code> and <code>CARBONX_CHAIN_CONTRACT</code> (see the README, "Ledger anchoring") and run the worker.</p></div>
+{% elif error or (info and not info.reachable) %}
+<div class="data-card"><p><strong>The chain cannot be reached right now.</strong> {{ error or info.error }}</p></div>
+{% else %}
+<div class="data-card">
+    <div class="card-header"><div><h2>Status</h2></div></div>
+    <table class="data-table"><tbody>
+        <tr><th>Chain id</th><td>{{ info.chain_id }} ({{ info.kind }})</td><th>Contract</th><td><code>{{ info.contract }}</code></td></tr>
+        <tr><th>Ledger head</th><td>block {{ info.ledger_head }} ({{ info.ledger_blocks }} blocks)</td><th>Last anchored</th><td>block {{ info.last_anchored_block }}</td></tr>
+        <tr><th>Not yet anchored</th><td>{{ info.unanchored_blocks }} blocks</td><th>Anchors</th><td>{{ info.confirmed }} confirmed, {{ info.in_flight }} in flight, {{ info.problems }} need attention</td></tr>
+        <tr><th>Chain hash of all anchors</th><td colspan="3"><code>{{ info.on_chain_hash }}</code></td></tr>
+    </tbody></table>
+    {% if is_admin %}
+    <form method="POST" action="/anchors/run" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Anchor now (if due)</button></form>
+    <form method="POST" action="/anchors/run" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="force" value="1"><button type="submit">Anchor now (ignore thresholds)</button></form>
+    <form method="POST" action="/anchors/verify" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Verify database against chain</button></form>
+    {% endif %}
+</div>
+{% if verdict %}
+<div class="data-card">
+    <div class="card-header"><div><h2>Verification: {{ verdict.verdict | replace('_', ' ') }}</h2></div></div>
+    {% if verdict.verdict == 'tampered' %}
+    <p><strong>The database no longer matches what was pinned on chain.</strong> The change is in ledger blocks {{ verdict.tamper_window[0] + 1 }} to {{ verdict.tamper_window[1] }} (blocks up to {{ verdict.tamper_window[0] }} are intact).</p>
+    {% elif verdict.verdict == 'ok' %}
+    <p>Every confirmed anchor matches the database: nothing pinned has been altered.</p>
+    {% else %}<p>There are no confirmed anchors to check yet.</p>{% endif %}
+    {% if verdict.anchors %}
+    <table class="data-table"><thead><tr><th>Anchor</th><th>Head block</th><th>Result</th></tr></thead><tbody>
+    {% for a in verdict.anchors %}<tr><td>#{{ a.anchor_id }}</td><td>{{ a.head_block }}</td><td>{% if a.ok %}matches{% else %}<strong>differs</strong>: {{ a.problems | join('; ') }}{% endif %}</td></tr>{% endfor %}
+    </tbody></table>{% endif %}
+</div>
+{% endif %}
+<div class="data-card">
+    <div class="card-header"><div><h2>Prove one block</h2></div></div>
+    <form method="GET" action="/api/v1/anchors/proof" class="calc-grid">
+        <div class="form-group"><label for="b">Ledger block number</label><input id="b" type="number" name="block_id" min="1" required></div>
+        <div class="form-group"><button type="submit">Get inclusion proof</button></div>
+    </form>
+    <p>The proof is a short list of hashes. Anyone can check it against the chain without access to this database: <code>python -m app.chain check-proof proof.json</code>.</p>
+</div>
+<div class="data-card">
+    <div class="card-header"><div><h2>Anchors</h2></div></div>
+    <table class="data-table"><thead><tr><th>#</th><th>Blocks</th><th>Merkle root</th><th>Status</th><th>Chain block</th><th>Transaction</th></tr></thead><tbody>
+    {% for r in rows %}<tr><td>{{ r.chain_index if r.chain_index is not none else '-' }}</td><td>1 - {{ r.head_block }}</td><td><code>{{ r.root[:16] }}…</code></td><td>{{ r.status }}{% if r.error %} <small>({{ r.error }})</small>{% endif %}</td><td>{{ r.chain_block or '-' }}</td><td><code>{{ (r.tx_hash or '-')[:14] }}{% if r.tx_hash %}…{% endif %}</code></td></tr>
+    {% else %}<tr><td colspan="6">None yet.</td></tr>{% endfor %}
+    </tbody></table>
+</div>
+{% endif %}
+
+<div class="data-card" style="margin-top:var(--s-5)">
+    <div class="card-header"><div><h2>Credit commitments</h2></div></div>
+    <p>Every credit that is issued, moved or retired is a link in a hash chain kept in this database. A second anchor pins that chain on its own contract, so a credit cannot be quietly created, re-assigned or un-retired later.</p>
+    {% set credit_info = credit_info if credit_info is defined else none %}
+    {% if credit_info is none %}<p class="muted">Not switched on. Deploy the same contract a second time and set <code>CARBONX_CHAIN_CREDIT_CONTRACT</code> (see the README, "Anchoring credit commitments").</p>
+    {% elif not credit_info.reachable %}<p><strong>The chain cannot be reached right now.</strong> {{ credit_info.error }}</p>
+    {% else %}<table><tbody>
+        <tr><th>Contract</th><td><code>{{ credit_info.contract }}</code></td><th>Anchors</th><td>{{ credit_info.confirmed }} confirmed, {{ credit_info.in_flight }} in flight, {{ credit_info.problems }} need attention</td></tr>
+        <tr><th>Latest credit event</th><td>{{ credit_info.ledger_head }} ({{ credit_info.ledger_blocks }} events)</td><th>Last anchored</th><td>event {{ credit_info.last_anchored_block }} ({{ credit_info.unanchored_blocks }} not yet anchored)</td></tr>
+    </tbody></table>{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+    <h1>Market Lab: do the methods work when the answer is known?</h1>
+    <p>A simulated market with planted truth ({{ L.n_trades }} trades, {{ L.days }} days, seed {{ L.seed }}). Real markets have no answer key; this is where the methods can be graded. Synthetic: it shows what the methods can do when the world looks like the simulator.</p>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>1. Price forecast vs random walk</h2></div></div>
+    <p>Walk-forward over {{ L.forecast.n }} days: model error {{ "%.4f"|format(L.forecast.mae_model) }} vs random walk {{ "%.4f"|format(L.forecast.mae_random_walk) }} (skill {{ "%+.1f"|format(100 * L.forecast.skill) }}%), direction right {{ "%.0f"|format(100 * L.forecast.directional_accuracy) }}%.</p>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>2. Demand elasticity: naive vs instrumented</h2></div></div>
+    <table class="data-table"><thead><tr><th>Method</th><th>Estimate</th><th>Std. error</th></tr></thead><tbody>
+    <tr><td>Truth</td><td>{{ "%.2f"|format(L.elasticity.true) }}</td><td>&ndash;</td></tr>
+    <tr><td>OLS (price and quantity set together)</td><td>{{ "%.2f"|format(L.elasticity.ols.elasticity) }}</td><td>{{ "%.2f"|format(L.elasticity.ols.se) }}</td></tr>
+    <tr><td>2SLS (instrument: supply shock, first-stage F = {{ "%.0f"|format(L.elasticity['2sls'].first_stage_f) }})</td><td>{{ "%.2f"|format(L.elasticity['2sls'].elasticity) }}</td><td>{{ "%.2f"|format(L.elasticity['2sls'].se) }}</td></tr>
+    </tbody></table>
+    <p class="section-subtitle">The OLS slope is pulled towards zero by simultaneity; the instrument recovers the demand curve at the cost of a wider error bar.</p>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>3. Anomaly screening</h2></div></div>
+    <table class="data-table"><thead><tr><th>Detector</th><th>AUC</th><th>Precision @ review budget</th><th>Recall</th><th>wash</th><th>spike</th><th>burst</th></tr></thead><tbody>
+    {% for n, a in L.anomaly.items() %}<tr><td>{{ n }}</td><td>{{ "%.3f"|format(a.auc) }}</td><td>{{ "%.2f"|format(a.precision) }}</td><td>{{ "%.2f"|format(a.recall) }}</td>
+        <td>{{ "%.2f"|format(a.recall_by_kind.get('wash', 0)) }}</td><td>{{ "%.2f"|format(a.recall_by_kind.get('spike', 0)) }}</td><td>{{ "%.2f"|format(a.recall_by_kind.get('burst', 0)) }}</td></tr>{% endfor %}
+    </tbody></table>
+    <p class="section-subtitle">Review budget = top {{ L.anomaly.ensemble.k }} trades. Planted wash trades, off-market prints and bursts. An alert is a reason to investigate, not proof of anything.</p>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>4. Volatility regime classifier</h2></div></div>
+    <p>Agrees with the planted regime on {{ "%.0f"|format(100 * L.regime.agreement) }}% of days; always answering "calm" would score {{ "%.0f"|format(100 * L.regime.base_rate) }}%.
+       {% if L.regime.agreement <= L.regime.base_rate + 0.02 %}<strong>It does not beat the trivial answer</strong>: daily price noise is too large relative to the regime difference. Treat the regime label as decoration.{% endif %}</p>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>5. Execution advice, backtested</h2></div></div>
+    <table class="data-table"><thead><tr><th>Risk aversion</th><th>Decisions</th><th>Model cost vs waiting</th><th>Buy-now vs waiting</th><th>Hindsight best vs waiting</th></tr></thead><tbody>
+    {% for lam, b in L.recommendation.items() %}<tr><td>{{ lam }}</td><td>{{ b.n }}</td><td>{{ "%+.2f"|format(b.summary.model.vs_wait_pct) }}%</td><td>{{ "%+.2f"|format(b.summary.buy_now.vs_wait_pct) }}%</td><td>{{ "%+.2f"|format(b.summary.hindsight_best.vs_wait_pct) }}%</td></tr>{% endfor %}
+    </tbody></table>
+    <p class="section-subtitle">Negative = cheaper than waiting until the deadline, measured on prices after each decision date. Hindsight is unattainable and shown only as a ceiling.</p>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>6. Auction formats (5 bidders, values uniform on 0&ndash;1)</h2></div></div>
+    <table class="data-table"><thead><tr><th>Format</th><th>Seller revenue</th><th>Winner surplus</th></tr></thead><tbody>
+    {% for n, a in L.auction.items() %}<tr><td>{{ n | replace('_', ' ') }}</td><td>{{ "%.3f"|format(a.revenue) }} &plusmn; {{ "%.3f"|format(a.se_revenue) }}</td><td>{{ "%.3f"|format(a.winner_surplus) }}</td></tr>{% endfor %}
+    </tbody></table>
+    <p class="section-subtitle">Theory (revenue equivalence): every standard format earns {{ "%.3f"|format(theory) }} when bidders shade optimally. A Dutch clock whose bidders do <em>not</em> shade ("naive") hands the seller more but only because they overpay; real bidders sit between the two.</p>
+</div>
+{% endblock %}

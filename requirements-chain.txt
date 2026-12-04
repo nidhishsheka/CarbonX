@@ -1,0 +1,4 @@
+# Optional: ledger anchoring against a real chain (the simulated chain and all tests of the logic need none of this).
+# keccak-256 (used by the contract's hash chain) comes with web3's dependencies.
+web3>=6.15,<8; python_version < "3.10"
+web3>=7; python_version >= "3.10"

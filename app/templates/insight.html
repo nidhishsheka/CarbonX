@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page-header">
+    <h1>Carbon Intelligence</h1>
+    <p>How your emissions compare with what a plant like yours is expected to emit, and why they moved. The benchmark is learned from other plants' data; it has never seen yours.</p>
+</div>
+
+<div class="data-card">
+    <form method="GET" action="/insight" class="calc-grid">
+        {% if choices %}
+        <div class="form-group"><label for="f-est-id-1">Establishment</label>
+            <select name="est_id" onchange="this.form.submit()" id="f-est-id-1">{% for c in choices %}<option value="{{ c.est_id }}" {{ 'selected' if est and est.est_id == c.est_id }}>{{ c.est_name }}</option>{% endfor %}</select></div>
+        {% endif %}
+        <div class="form-group"><label for="f-compare-2">Compare with</label>
+            <select name="compare" id="f-compare-2"><option value="year" {{ 'selected' if compare == 'year' }}>Same month last year</option><option value="month" {{ 'selected' if compare == 'month' }}>Previous month</option></select></div>
+        <div class="form-group"><label for="f-target-pct-3">Reduction target (%)</label><input name="target_pct" type="number" min="1" max="90" step="1" value="{{ target|int }}" id="f-target-pct-3"></div>
+        <div class="form-group"><button type="submit" class="secondary-button">Update</button></div>
+    </form>
+</div>
+
+{% if not r.available %}
+<div class="data-card"><div class="forecast-message">{{ r.message }}</div></div>
+{% else %}
+
+<div class="data-card xai-headline xai-{{ r.headline.status }}">
+    <div class="card-header"><div><h2>{{ est.est_name }}: latest {{ r.headline.months }} months to {{ r.latest_period }}</h2></div></div>
+    <p class="xai-big">{{ r.headline.text }}</p>
+    <p class="section-subtitle">Benchmark learned from {{ r.benchmark_plants }} other plants. Differences under {{ r.headline.material_pct|int }}% are not distinguishable from normal month-to-month noise, so they are reported as normal.</p>
+    <div class="chart-container"><canvas id="seriesChart"></canvas></div>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>Why did emissions change?</h2>
+        <p>{{ r.change.to_period }} against the {{ r.change.basis }} ({{ r.change.from_period }}):
+           {{ "{:,.0f}".format(r.change.from_kg / 1000) }} t &rarr; {{ "{:,.0f}".format(r.change.to_kg / 1000) }} t CO&#8322;e
+           ({{ "%+.1f"|format(r.change.pct_change) }}%).</p></div></div>
+    {% set peak = (r.change.parts | map(attribute='kg') | map('abs') | max) or 1 %}
+    <div class="table-container"><table class="xai-table">
+        <thead><tr><th>Source of the change</th><th>t CO&#8322;e</th><th></th></tr></thead>
+        <tbody>
+        {% for p in r.change.parts %}
+        <tr class="{{ 'xai-unexplained' if p.key == 'unexplained' }}">
+            <td>{{ p.label }}</td><td>{{ "%+.1f"|format(p.kg / 1000) }}</td>
+            <td class="xai-cell"><span class="xai-bar {{ 'up' if p.kg > 0 else 'down' }}" style="width: {{ (p.kg|abs / peak * 100)|round(1) }}%"></span></td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table></div>
+    <p class="section-subtitle">The parts add up to the real difference ({{ "%+.1f"|format(r.change.sum_kg / 1000) }} t). "Not explained by operating conditions" is the change the model cannot attribute to production, weather, age or the other inputs; it is where to look first, not proof of a fault.</p>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>What drives the benchmark?</h2>
+        <p>How much accuracy is lost when each group of inputs is scrambled, measured on months the model was not trained on, across all plants.</p></div></div>
+    {% if r.importance %}
+    {% set top = r.importance.groups[0].mae_increase or 1e-9 %}
+    <div class="table-container"><table class="xai-table">
+        <thead><tr><th>Input group</th><th>Error added when scrambled</th><th></th></tr></thead>
+        <tbody>{% for g in r.importance.groups %}
+        <tr><td>{{ g.label }}</td><td>{{ "%.3f"|format(g.mae_increase) }} &plusmn; {{ "%.3f"|format(g.sd) }}</td>
+            <td class="xai-cell"><span class="xai-bar up" style="width: {{ ([g.mae_increase, 0]|max / top * 100)|round(1) }}%"></span></td></tr>{% endfor %}</tbody>
+    </table></div>
+    <p class="section-subtitle">Baseline error (mean absolute error of log-emissions): {{ "%.3f"|format(r.importance.baseline_mae) }}. Correlated inputs share credit, so read this as "what the model leans on", not as proof of cause.</p>
+    {% else %}<div class="forecast-message">Not enough history across plants to hold out months for this check.</div>{% endif %}
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>How emissions respond to each lever</h2>
+        <p>Your last 12 months, with one input moved and everything else as it was. Percent change from the lowest value shown.</p></div></div>
+    <div class="xai-grid">{% for p in r.response %}<div><h3>{{ p.label }}</h3><div class="chart-container xai-small"><canvas id="resp{{ loop.index0 }}"></canvas></div></div>{% endfor %}</div>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>What could bring emissions down {{ target|int }}%?</h2>
+        <p>The cheapest combinations of changes you control, for the same production, ranked by effort.</p></div></div>
+    {% if not r.options.reached %}<div class="forecast-message">No combination of these levers reaches {{ target|int }}% within realistic limits. The best achievable options are shown instead.</div>{% endif %}
+    {% for o in r.options.options %}
+    <div class="xai-option">
+        <strong>{{ "%.1f"|format(o.predicted_pct) }}%</strong>
+        {% for c in o.changes %}<span>{{ c.label }}: {{ "%.2f"|format(c['from']) }} &rarr; {{ "%.2f"|format(c.to) }} {{ c.unit }}</span>{% endfor %}
+        <small>effort {{ "%.2f"|format(o.cost) }}</small>
+    </div>
+    {% endfor %}
+    <p class="section-subtitle">Estimates from the model, not guarantees. Effort uses illustrative weights (relative difficulty), not measured costs.</p>
+</div>
+
+<div class="data-card">
+    <div class="card-header"><div><h2>How far to trust this</h2></div></div>
+    <p class="xai-big">{{ r.reliability.label }} confidence</p>
+    <ul class="xai-list">
+        <li>Model disagreement: independent models differ by {{ "%.1f"|format(r.reliability.member_spread_pct) }}% on your latest month.</li>
+        <li>Explanation stability: rank correlation {{ "%.2f"|format(r.reliability.attribution_rank_corr) }} when the reference plants are changed (1.0 = identical).</li>
+        <li>{% if r.reliability.outside_training %}Inputs outside the range the model learned from: {% for o in r.reliability.outside_training %}{{ o.column }} ({{ "%.2f"|format(o.value) }}){{ ', ' if not loop.last }}{% endfor %}.{% else %}All your inputs are inside the range the model learned from.{% endif %}</li>
+    </ul>
+    {% for c in r.caveats %}<p class="section-subtitle">{{ c }}</p>{% endfor %}
+</div>
+
+<script src="/static/vendor/chart.umd.js"></script>
+<script>
+const R = {{ r|tojson }};
+new Chart(document.getElementById('seriesChart'), {type: 'line',
+  data: {labels: R.series.map(p => p.period), datasets: [
+    {label: 'Actual (t CO2e)', data: R.series.map(p => p.actual_t), borderColor: '#c0392b', pointRadius: 1, tension: .2},
+    {label: 'Expected for a plant like yours', data: R.series.map(p => p.expected_t), borderColor: '#2c7a4b', borderDash: [6, 4], pointRadius: 0, tension: .2}]},
+  options: {responsive: true, maintainAspectRatio: false, interaction: {mode: 'index', intersect: false}}});
+R.response.forEach((p, i) => new Chart(document.getElementById('resp' + i), {type: 'line',
+  data: {labels: p.grid.map(v => (+v).toFixed(2)), datasets: [{label: '% change', data: p.pct_vs_first, borderColor: '#2c5d7a', pointRadius: 2, tension: .2}]},
+  options: {responsive: true, maintainAspectRatio: false, plugins: {legend: {display: false}}}}));
+</script>
+{% endif %}
+{% endblock %}

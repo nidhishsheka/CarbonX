@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page-header">
+    <h1>Carbon Intelligence Agent</h1>
+    <p>Ask about your wallet, emissions, risk, trades, the market, or how any model here works. The agent can only <strong>read</strong>: it calls a fixed set of tools you are allowed to use, never writes SQL, and never trades.
+       {% if live %}Answers are written by a language model from tool results.{% else %}No language-model key is configured, so answers come from the built-in rules (same tools, same permissions).{% endif %}</p>
+</div>
+
+<details class="explainer"><summary>What the agent can and cannot do</summary>
+    <p><b>It can</b> look up your credits, emissions, risk score, trades and market prices, explain how a model on this platform works, and say how sure a figure is.</p>
+    <p><b>It cannot</b> change anything: it never trades, retires credits, edits data or approves a request, and it cannot see other companies' private data.</p>
+    <p><b>Limits.</b> Questions up to 500 characters, up to 30 questions per hour, and at most 6 reasoning steps and 8 data lookups per question. {% if live %}Answers are written by a language model from the lookups, which can still misread a result: check important figures on the page they come from.{% else %}Without a language-model key the agent answers from fixed rules, so unusual wording may not be understood.{% endif %} It gives information, not financial, legal or audit advice.</p></details>
+
+<div class="data-card">
+    <form method="POST" action="/agent" class="calc-grid">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-group" style="grid-column: 1 / -1">
+            <label for="q">Your question</label>
+            <input id="q" type="text" name="question" value="{{ question }}" maxlength="500" placeholder="e.g. How many credits do I have? Should I buy 200 credits within 20 days?" required autofocus>
+        </div>
+        <div class="form-group"><button type="submit">Ask</button></div>
+    </form>
+</div>
+
+{% if result %}
+<div class="data-card xai-headline {{ 'xai-normal' if result.grounded else 'xai-below' }}">
+    <div class="xai-big">{{ result.answer }}</div>
+    <p class="section-subtitle">
+        {% if result.grounded %}Every figure above was found in tool output.{% else %}Some figures could not be traced to tool output: {{ result.ungrounded | join(', ') }}.{% endif %}
+        Engine: {{ result.engine }}.
+        {% if result.sources %}Sources: {% for s in result.sources %}{{ s.name }}{{ ', ' if not loop.last }}{% endfor %}.{% endif %}
+    </p>
+</div>
+{% if result.calls %}
+<div class="data-card">
+    <div class="card-header"><div><h2>What the agent did</h2></div></div>
+    <table class="data-table"><thead><tr><th>Tool</th><th>Arguments</th><th>Result</th></tr></thead><tbody>
+    {% for c in result.calls %}<tr><td>{{ c.tool }}</td><td><code>{{ c.args | tojson }}</code></td><td>{{ c.status }}{% if c.detail %}: {{ c.detail }}{% endif %}</td></tr>{% endfor %}
+    </tbody></table>
+    <p class="section-subtitle">Every call, including refusals, is recorded in an audit log.</p>
+</div>
+{% endif %}
+{% endif %}
+
+<div class="data-card">
+    <div class="card-header"><div><h2>What it can look up for you</h2></div></div>
+    <table class="data-table"><thead><tr><th>Tool</th><th>Who</th><th>What</th></tr></thead><tbody>
+    {% for t in tools %}<tr><td>{{ t.name }}</td><td>{{ {'own': 'your establishment', 'public': 'everyone', 'admin': 'administrators'}[t.scope] }}</td><td>{{ t.description }}</td></tr>{% endfor %}
+    </tbody></table>
+</div>
+{% endblock %}
