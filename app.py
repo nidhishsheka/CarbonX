@@ -33,7 +33,7 @@ def ensure_wallet_system(conn):
             ADD COLUMN generated_credit REAL NOT NULL DEFAULT 0
         """)
 
-    # prathi est.g onji credit row n wallet riw thikkund
+    # prathi est.g onji credit row n wallet row thikkund
     conn.execute("""
         INSERT OR IGNORE INTO Carbon_Credit (est_id, credit, status)
         SELECT est_id, 0, 'Neutral'
